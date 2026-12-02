@@ -32,12 +32,14 @@ import applicationFunctionManager from "./services/appFuncManager.js"
 import {SheetBase} from "./core/table/base.js";
 import { Cell } from "./core/table/cell.js";
 import { initExternalDataAdapter } from './external-data-adapter.js';
+import { prepareMergedChat, shiftDatesByDays } from './core/branchMergePrepare.js';
+import { clearMergedTables, finishMerge, mergeMarker, pendingMerge, replayMerge, restoreOriginals } from './core/branchMerge.js';
 import { findActiveOriginal, importOriginalSettingsOnce, offerChatImport, importChatFromOriginal } from './core/v2coexist.js';
 
 
 console.log("______________________记忆插件：开始加载______________________")
 
-const VERSION = '2.2.43-v2.43'
+const VERSION = '2.2.44-v2.44'
 // v2 的版本检查地址（v2 单独一个仓库，和原版的更新提示互不干扰）
 const V2_MANIFEST_URL = 'https://raw.githubusercontent.com/155210/st-memory-enhancement-v2/refs/heads/master/manifest.json'
 
@@ -535,6 +537,31 @@ export function executeTableEditActions(matches, referencePiece) {
 }
 
 /**
+ * 剧情接回用：把一条消息里的 <tableEdit> 解析成指令（不执行）
+ * @param {string} text
+ */
+function parseEditActions(text) {
+    const { matches } = getTableEditTag(String(text ?? ''))
+    if (!matches.length) return []
+    const actions = handleTableEditTag(matches)
+    actions.forEach((action, index) => actions[index].action = classifyParams(formatParams(action.param)))
+    return actions
+}
+
+/**
+ * 剧情接回用：按平时收到回复时的规则执行指令（程序管的大总结照样跳过 AI 的改动），不保存
+ * @returns {number} 执行成功的条数
+ */
+function executeEditActions(actions, sheets) {
+    let done = 0
+    for (const EditAction of sortActions(actions)) if (executeAction(EditAction, sheets, { live: true }) === 1) done++
+    return done
+}
+
+export const branchMergeEngine = { parseActions: parseEditActions, executeActions: executeEditActions }
+let openBranchMergeDialog = null
+
+/**
  * 执行单个action指令
  */
 function executeAction(EditAction, sheets, options = {}) {
@@ -961,7 +988,13 @@ function resolveTableMacros(text) {
  */
 async function onChatSwitched() {
     DERIVED.any.chatSheetMap = {}
-    return onChatChanged()
+    const result = await onChatChanged()
+    // 剧情接回生成的新聊天：问一次怎么处理接回楼层的表格
+    if (pendingMerge() && openBranchMergeDialog) {
+        const chat = USER.getContext().chat
+        setTimeout(() => { if (USER.getContext().chat === chat && pendingMerge()) openBranchMergeDialog() }, 800)
+    }
+    return result
 }
 
 /**
@@ -1113,6 +1146,13 @@ jQuery(async () => {
         // 给「小说导入改写」等外部模块用：v2 的设置和消息标记存在这些键下
         isV2: true,
         storageKeys: { ...V2 },
+        // 剧情分支插件接回时调用：写新聊天文件前补齐表格数据，打开新聊天后表格2 自己问用户怎么处理
+        branchMerge: {
+            version: 1,
+            prepare: prepareMergedChat,
+            shiftDatesByDays,
+            open: () => openBranchMergeDialog?.(),
+        },
     };
     // v2 单独挂一个名字；原版也挂 stMemoryEnhancement，已被原版占着就不抢，外部模块才能同时找到两个
     window.stMemoryEnhancementV2 = api;
@@ -1322,6 +1362,93 @@ jQuery(async () => {
     const formValue = (id, fallback = '') => popupForm[id] ?? fallback
     const confirmPopup = (html, title, okButton) => EDITOR.callGenericPopup(html, EDITOR.POPUP_TYPE.CONFIRM, title, { okButton, cancelButton: '取消' })
     const esc = (text) => String(text ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+
+    // 剧情接回：分支插件生成的新聊天，选怎么处理接回楼层的表格
+    let branchMergeBusy = false
+    openBranchMergeDialog = async () => {
+        if (branchMergeBusy) return
+        const marker = mergeMarker()
+        if (!marker) return EDITOR.info('这个聊天不是剧情接回生成的，没有要处理的')
+        branchMergeBusy = true
+        try {
+            const chat = USER.getContext().chat
+            const last = marker.mergedStart + marker.count - 1
+            const done = marker.status === 'done' ? `<p style="color:var(--SmartThemeQuoteColor)">这次接回已经按方案 ${esc(marker.mode)} 处理过了；再选一次会重新处理。</p>` : ''
+            popupForm.v2_branch_merge_mode = 'A'
+            const ok = await confirmPopup(`<div class="v2-popup-form" style="text-align:left;display:flex;flex-direction:column;gap:8px">
+                <p>这个聊天是剧情接回生成的：原线第 ${marker.sourceStart} 层起的 ${marker.count} 层接在分支第 ${marker.mergedStart - 1} 层后面，现在是第 ${marker.mergedStart}–${last} 层（楼号 +${marker.offset}${marker.dateShiftDays ? `，日期平移 ${marker.dateShiftDays} 天` : ''}）。这些楼层的表格要怎么接？</p>
+                ${done}
+                <label><input type="radio" name="v2_branch_merge_mode" value="A" checked> <b>A 重放（推荐）</b>：从分支最后一层的表格出发，把接回每层的填表指令按顺序重新执行，分支里记下的东西都保留。原线里程序写的大总结、清掉的任务、手动改的格子会列出来让你确认，行号对不上的指令会按内容找对应的行。不发请求。</label>
+                <label><input type="radio" name="v2_branch_merge_mode" value="B"> <b>B 用原线的表格</b>：接回的楼层原样用原线当时的表格。分支里新记的人和事从第 ${marker.mergedStart} 层起就看不到了。</label>
+                <label><input type="radio" name="v2_branch_merge_mode" value="C"> <b>C 让 AI 重新填</b>：清掉接回楼层的表格，用「从头回填表格」从第 ${marker.mergedStart} 层开始让 AI 补填（会发请求，开始前还会再确认）。</label>
+            </div>`, '剧情接回：表格怎么接', '下一步')
+            const mode = popupForm.v2_branch_merge_mode || 'A'
+            if (!ok) return EDITOR.info('先用原线的表格；想换办法时点设置里的「处理剧情接回」')
+            if (USER.getContext().chat !== chat) return
+            if (mode === 'B') {
+                finishMerge('B')
+                await USER.saveChat()
+                await updateSheetsView()
+                return EDITOR.success(`接回的第 ${marker.mergedStart}–${last} 层用原线的表格`)
+            }
+            if (mode === 'C') {
+                const n = clearMergedTables()
+                finishMerge('C')
+                await USER.saveChat()
+                await updateSheetsView()
+                EDITOR.info(`清掉了 ${n} 层的表格，接着确认回填范围`)
+                return $('#table_v2_backfill_button').trigger('click')
+            }
+            // A：重放，看结果，改了勾选就再算一遍
+            const decisions = new Map()
+            let originals = null
+            for (let round = 0; round < 10; round++) {
+                const result = replayMerge(branchMergeEngine, { decisions, originals })
+                originals = result.originals
+                const patches = result.items.filter(item => item.kind === 'patch')
+                const notes = result.items.filter(item => item.kind !== 'patch')
+                const st = result.stats
+                const shown = patches.slice(0, 300)
+                shown.forEach((item, n) => { popupForm[`v2bm_op_${n}`] = item.on })
+                const byFloor = (list, render) => {
+                    const groups = new Map()
+                    list.forEach((item, n) => { (groups.get(item.floor) || groups.set(item.floor, []).get(item.floor)).push(render(item, n)) })
+                    return [...groups].map(([floor, rows]) => `<div style="margin:6px 0"><b>第 ${floor} 层</b>${rows.join('')}</div>`).join('')
+                }
+                const patchHtml = byFloor(shown, (item, n) => `<label style="display:block;margin-left:8px"><input type="checkbox" id="v2bm_op_${n}"${item.on ? ' checked' : ''}> 「${esc(item.sheet)}」${esc(item.text)}${item.on && !item.applied ? '（没找到位置，没补上）' : ''}</label>`)
+                const noteHtml = byFloor(notes, (item) => `<div style="margin-left:8px">「${esc(item.sheet)}」${esc(item.text)}</div>`)
+                const sure = await confirmPopup(`<div class="v2-popup-form" style="text-align:left;max-height:65vh;overflow:auto">
+                    <p>重放了 ${st.floors} 层，执行 ${st.commands} 条填表指令${st.remapped ? `，${st.remapped} 条按内容改了行号` : ''}${st.skipped ? `，<b>${st.skipped} 条找不到对应的行，跳过了</b>` : ''}。</p>
+                    ${patches.length ? `<p>原线这些楼层的表格里还有 ${patches.length} 处变化不是填表指令做的（程序写的大总结、清掉的任务、两步填表、手动改的格子）。勾上的会补进接回后的表格；默认勾上的是程序或手动做的，没勾的是 AI 指令在分支后结果不同的地方。改了勾选会重新算一遍再给你看。</p>${patchHtml}${patches.length > shown.length ? `<p>另有 ${patches.length - shown.length} 处按默认处理。</p>` : ''}` : '<p>原线表格里的变化都能由填表指令重现，没有要确认的。</p>'}
+                    ${notes.length ? `<details${st.skipped ? ' open' : ''}><summary>行号调整和跳过的指令（${notes.length}）</summary>${noteHtml}</details>` : ''}
+                </div>`, '剧情接回：确认表格', '确认接回')
+                if (USER.getContext().chat !== chat) return
+                if (!sure) {
+                    restoreOriginals(originals)
+                    BASE.hashSheetsToSheets(BASE.getPieceHash(BASE.getLastSheetsPiece().piece))
+                    await updateSheetsView()
+                    return EDITOR.info('已放回原线的表格，没有存；想再处理时点设置里的「处理剧情接回」')
+                }
+                let changed = false
+                shown.forEach((item, n) => {
+                    const on = !!formValue(`v2bm_op_${n}`, item.on)
+                    if (on !== item.on) changed = true
+                    decisions.set(item.sig, on)
+                })
+                if (changed) continue
+                finishMerge('A', st)
+                await USER.saveChat()
+                await updateSheetsView()
+                return EDITOR.success(`剧情接回完成：重放 ${st.floors} 层，执行 ${st.commands} 条指令，补上 ${st.patched} 处原线的变化`)
+            }
+        } catch (error) {
+            EDITOR.error('处理剧情接回失败，聊天没有保存，可以点设置里的「处理剧情接回」再试', error.message, error)
+        } finally {
+            branchMergeBusy = false
+        }
+    }
+    $(document).on('change', 'input[name="v2_branch_merge_mode"]', function () { popupForm.v2_branch_merge_mode = this.value })
+    $(document).on('click', '#table_v2_branch_merge_button', () => openBranchMergeDialog())
 
     // O3：从第一层分批回填
     let backfillRunning = false
