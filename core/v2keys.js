@@ -20,6 +20,7 @@ export const V2 = {
     archiveRepaired: 'memory_enhancement_v2_archive_repaired',
     mapCache: 'memory_enhancement_v2_maps',
     characterCard: 'memory_enhancement_v2_character_card',
+    branchMerge: 'memory_enhancement_v2_branch_merge',
     // 每条消息上的数据
     pieceHash: 'hash_sheets_v2',
     twoStepLinks: 'two_step_links_v2',
