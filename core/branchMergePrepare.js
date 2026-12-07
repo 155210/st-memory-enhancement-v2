@@ -120,9 +120,12 @@ export function prepareMergedChat(merged, options = {}) {
     const end = Math.min(messages.length, mergedStart + count);
     for (let i = mergedStart; i < end; i++) collectRefs(messages[i]?.[V2.pieceHash], refs);
     if (basePrev) collectRefs(basePrev, refs);
+    // 分支点以前的楼层、分支自己的楼层用到的格子：这些是共用的，不能动
+    const kept = {};
+    for (let i = 0; i < Math.min(mergedStart, messages.length); i++) collectRefs(messages[i]?.[V2.pieceHash], kept);
 
     const srcCellMaps = new Map(srcSheets.map(s => [s.uid, new Map((s.cellHistory || []).map(c => [c?.uid, c]))]));
-    let copied = 0, missing = 0, addedSheets = 0, shiftedRanges = 0;
+    let copied = 0, adjusted = 0, missing = 0, addedSheets = 0, shiftedRanges = 0;
     for (const [sheetUid, uids] of Object.entries(refs)) {
         const srcSheet = srcSheets.find(s => s.uid === sheetUid);
         let dst = dstSheets.find(s => s.uid === sheetUid);
@@ -135,16 +138,21 @@ export function prepareMergedChat(merged, options = {}) {
             addedSheets++;
         }
         dst.cellHistory ||= [];
-        const have = new Set(dst.cellHistory.map(c => c?.uid));
+        const have = new Map(dst.cellHistory.map(c => [c?.uid, c]));
         const srcCells = srcCellMaps.get(sheetUid) || new Map();
+        const keptCells = kept[sheetUid] || new Set();
         // 哪些格子在楼层范围列：看原线快照里的表头
-        const rangeCells = rangeColumnCells(messages, mergedStart, end, sheetUid, (uid) => srcCells.get(uid) || dst.cellHistory.find(c => c?.uid === uid));
+        const rangeCells = rangeColumnCells(messages, mergedStart, end, sheetUid, (uid) => srcCells.get(uid) || have.get(uid));
         for (const uid of uids) {
-            if (have.has(uid)) continue;
-            const cell = srcCells.get(uid);
+            // 分支文件里已经有这个格子：先把原线写长了、再回头开分支时，酒馆会把原线的全部格子一起带进分支文件。
+            // 只有接回的楼层在用的（前面的楼层都没引用），和新复制的一样要平移；前面楼层也在用的不动
+            const own = have.get(uid);
+            if (own && keptCells.has(uid)) continue;
+            const cell = own || srcCells.get(uid);
             if (!cell) { missing++; continue; }
-            const copy = clone(cell);
+            const copy = own || clone(cell);
             const isData = !copy.type || copy.type === 'cell';
+            let changed = false;
             if (isData && copy.data && typeof copy.data.value === 'string') {
                 let value = shiftDate(copy.data.value);
                 if (rangeCells.has(uid)) {
@@ -152,10 +160,12 @@ export function prepareMergedChat(merged, options = {}) {
                     if (shifted !== value) shiftedRanges++;
                     value = shifted;
                 }
+                changed = value !== copy.data.value;
                 copy.data.value = value;
             }
+            if (own) { if (changed) adjusted++; continue; }
             dst.cellHistory.push(copy);
-            have.add(uid);
+            have.set(uid, copy);
             copied++;
         }
     }
@@ -185,9 +195,10 @@ export function prepareMergedChat(merged, options = {}) {
         branchChatName: options.branchChatName ?? null,
         basePrev,
         copiedCells: copied,
+        adjustedCells: adjusted,
         shiftedRanges,
     };
-    notes.push(`表格2：复制了 ${copied} 个格子${shiftedRanges ? `，${shiftedRanges} 处楼层范围加了 ${offset}` : ''}；打开新聊天后会问你怎么接表格`);
+    notes.push(`表格2：复制了 ${copied} 个格子${adjusted ? `，分支文件里原有的 ${adjusted} 个格子改了日期或楼号` : ''}${shiftedRanges ? `，${shiftedRanges} 处楼层范围加了 ${offset}` : ''}；打开新聊天后会问你怎么接表格`);
     return { ok: true, notes, copiedCells: copied, offset };
 }
 

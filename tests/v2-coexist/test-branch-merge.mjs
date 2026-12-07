@@ -142,6 +142,31 @@ assert.equal(context.chatMetadata[MERGE_KEY].status, 'done');
 assert.equal(context.chatMetadata[MERGE_KEY].basePrev, undefined);
 console.log('✓ 取消后回到原线表格；处理完去掉标记里的临时数据');
 
+// ---------- 先把原线写到第 10 层、再回头从第 4 层开分支：酒馆把原线后面的格子也一起带进了分支文件
+{
+  const before = clone(original.meta);
+  use(clone(original.chat.slice(0, 5)), clone(original.meta));
+  const lchat = context.chat;
+  const lai = (mes) => { lchat.push({ is_user: true, mes: 'u' }); lchat.push({ is_user: false, mes }); parseTableEditTag(lchat[lchat.length - 1]); };
+  lai(edit('insertRow(1, {0:"b1", 1:"2025-06-15"})'));   // 6
+  lai(edit('insertRow(1, {0:"b2", 1:"2025-06-17"})'));   // 8 ← 分支末尾
+  const late = { chat: clone(lchat), meta: clone(context.chatMetadata) };
+  const messages2 = [...clone(late.chat), ...clone(original.chat.slice(6)).map(m => ({ ...m, mes: shiftText(m.mes) }))];
+  const metadata2 = clone(late.meta);
+  const result2 = prepareMergedChat({ metadata: metadata2, messages: messages2 }, { sourceMetadata: original.meta, branchPoint: 4, sourceStart: 6, mergedStart: 9, count: 5, shiftText, sourceMessages: original.chat });
+  assert.equal(result2.ok, true, result2.notes.join('；'));
+  assert.equal(metadata2[MERGE_KEY].copiedCells, 0, '格子分支文件里都有，不用复制');
+  assert.ok(metadata2[MERGE_KEY].adjustedCells >= 3, '只有接回楼层在用的格子要平移');
+  use(messages2, metadata2);
+  assert.deepEqual(dump(13, '事件历史'), [['e2', '2025-06-14'], ['e3', '2025年6月18日'], ['e4', '2025-06-19']]);
+  assert.deepEqual(dump(13, '大总结')[0], ['林雪出场', '大', '0-11', '林雪']);
+  // 分支点以前和分支自己的楼层：一个字都不能变
+  assert.deepEqual(dump(4, '事件历史'), [['e1', '2025-06-14'], ['e2', '2025-06-14']]);
+  assert.deepEqual(dump(8, '事件历史'), [['e1', '2025-06-14'], ['e2', '2025-06-14'], ['b1', '2025-06-15'], ['b2', '2025-06-17']]);
+  assert.deepEqual(original.meta, before, '原线的数据不能被改');
+  console.log('✓ 分支文件自带原线后面的格子时，接回楼层的日期和楼层范围也平移：', result2.notes.join('；'));
+}
+
 // 参数不对时不改东西
 const bad = prepareMergedChat({ metadata: {}, messages: [] }, { sourceMetadata: {}, branchPoint: 5, sourceStart: 3, mergedStart: 9 });
 assert.equal(bad.ok, false);
