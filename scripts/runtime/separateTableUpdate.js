@@ -2,6 +2,7 @@ import { V2 } from '../../core/v2keys.js';
 import {BASE, DERIVED, EDITOR, SYSTEM, USER} from '../../core/manager.js';
 import { runSummaryAfterFill } from '../../core/summaryManager.js';
 import { maybeDrawOnNewPlace } from '../../core/worldMap.js';
+import { isMainGenerating } from '../../core/extraRequest.js';
 import { executeIncrementalUpdateFromSummary } from "./absoluteRefresh.js";
 import { newPopupConfirm } from '../../components/popupConfirm.js';
 import { reloadCurrentChat } from "/script.js"
@@ -11,6 +12,8 @@ let toBeExecuted = [];
 // 修复 #210：防止同一个分步填表流程被多次触发（如多条消息渲染/其他插件重复触发事件），
 // 导致叠出多个执行命令的确认弹窗与多份通知。流程进行中时忽略新的触发。
 let stepByStepBusy = false;
+// 忙的时候又来了新回复：记下来，这一轮结束后接着填，不然那条回复就一直没人填
+let stepByStepPending = null;
 
 /**
  * 初始化两步总结所需的数据
@@ -85,7 +88,8 @@ export async function TableTwoStepSummary(mode) {
 
     // 防止并发触发：流程（含确认弹窗与执行）进行中时忽略新的调用，避免叠出多个确认窗
     if (stepByStepBusy) {
-        console.log('分步填表流程已在进行中，忽略本次触发。');
+        console.log('分步填表流程已在进行中，结束后再处理本次触发。');
+        stepByStepPending = mode ?? 'auto';
         return;
     }
 
@@ -106,6 +110,7 @@ export async function TableTwoStepSummary(mode) {
     console.log('待填表的对话片段:', todoChats);
 
     stepByStepBusy = true;
+    let processedPiece = null;
     try {
         // 检查是否开启执行前确认
         const popupContentHtml = `<p>累计 ${todoChats.length} 长度的文本，是否开始独立填表？</p>`;
@@ -134,11 +139,21 @@ export async function TableTwoStepSummary(mode) {
             } else { // confirmResult === true
                 console.log('用户确认执行独立填表 (或首次选择了“一直选是”并确认)');
             }
+            // 确认框可能放了几轮才点：这时重新取最新一条回复，不然发出去的是旧正文，结果却存到最新一层
+            const { piece: freshPiece } = USER.getChatPiece();
+            const usePiece = freshPiece || currentPiece;
             // await 以保持 stepByStepBusy 贯穿整个执行期，防止执行过程中再次触发导致重复流程
-            await manualSummaryChat(todoChats, confirmResult, swipeUid);
+            await manualSummaryChat(usePiece.mes, confirmResult, getSwipeUid(usePiece));
+            processedPiece = usePiece;
         }
     } finally {
         stepByStepBusy = false;
+        const pending = stepByStepPending;
+        stepByStepPending = null;
+        // 期间来过新回复，而且最新一条不是刚填过的那条：接着填
+        if (pending && USER.getChatPiece().piece !== processedPiece) {
+            setTimeout(() => TableTwoStepSummary(pending === 'auto' ? undefined : pending), 0);
+        }
     }
 }
 
@@ -219,8 +234,9 @@ export async function manualSummaryChat(todoChats, confirmResult, swipeUid = '')
 
         // 保存并刷新UI
         await USER.saveChat();
-        // 根据用户要求，使用整页刷新来确保包括宏在内的所有数据都得到更新。
-        reloadCurrentChat();
+        // 整页刷新能让宏也更新，但正文还在生成时刷新会打断那条回复：这时只刷新表格视图
+        if (isMainGenerating()) BASE.refreshContextView();
+        else reloadCurrentChat();
         return true;
     } else if (r === 'suspended' || r === 'error' || !r) {
         console.log('执行增量独立填表失败或取消: ', `(${todoChats.length}) `, toBeExecuted);

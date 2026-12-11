@@ -474,6 +474,10 @@ export function parseTableEditTag(piece, mesIndex = -1, ignoreCheck = false) {
     // 这层重新生成（重 roll、改指令）时还留着上一次的快照：没发给 AI 的表（归档、停用的）也要回到上一层的样子，
     // 不然大总结表退回去了、归档表没退，程序再压缩一次，归档里就多出一份重复的
     if (piece[V2.pieceHash] && prePiece !== piece) {
+        // 这层重建了，之前在这层写大总结留下的撤回记录对不上新的表格了：作废，免得撤回时把事件重复放回
+        const meta = USER.getContext().chatMetadata
+        const rebuiltFloor = (USER.getContext().chat || []).indexOf(piece)
+        if (meta?.[V2.summaryUndo]?.length && rebuiltFloor !== -1) meta[V2.summaryUndo] = meta[V2.summaryUndo].filter(entry => entry.floor !== rebuiltFloor)
         const saved = new Set(sheets.map(sheet => sheet.uid))
         Object.keys(piece[V2.pieceHash]).filter(uid => !saved.has(uid)).forEach(uid => delete piece[V2.pieceHash][uid])
     }
@@ -512,15 +516,20 @@ export function executeTableEditActions(matches, referencePiece) {
     console.log("解析到的表格编辑指令", tableEditActions)
 
     // 核心修复：不再信任传入的 referencePiece 上的快照，而是直接从 BASE 获取当前激活的、唯一的 Sheet 实例。
-    const sheets = BASE.getChatSheets().filter(sheet => sheet.enable && sheet.sendToContext !== false && !isArchiveSheet(sheet))
+    // 表格实例是全局共用的，等回复期间翻看旧楼层会把它们换成旧楼层的样子：执行前先按最新一层重新载入，
+    // 不然旧楼层的表格加上新指令会被存进最新一层
+    const { piece: latestPiece } = BASE.getLastSheetsPiece()
+    const loaded = latestPiece && BASE.getPieceHash(latestPiece) ? loadSheetsFilled(latestPiece) : BASE.getChatSheets()
+    const sheets = loaded.filter(sheet => sheet.enable && sheet.sendToContext !== false && !isArchiveSheet(sheet))
     if (!sheets || sheets.length === 0) {
         console.error("executeTableEditActions: 未找到任何启用的表格实例，操作中止。");
         return false;
     }
 
     console.log("执行指令时的信息 (来自 BASE.getChatSheets)", sheets)
+    // 和普通模式一样：程序管大总结时，不执行 AI 对大总结的增删和对事件历史的删除
     for (const EditAction of sortActions(tableEditActions)) {
-        executeAction(EditAction, sheets)
+        executeAction(EditAction, sheets, { live: true })
     }
 
     // 核心修复：确保修改被保存到当前最新的聊天片段中。
