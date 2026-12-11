@@ -88,6 +88,8 @@ async function clearTableStatisticsButton(statisticsContainer) {
     chat.forEach(message => addSnapshot(BASE.getPieceHash(message)));
     const meta = USER.getContext().chatMetadata || {};
     for (const entry of meta[V2.summaryUndo] || []) [entry?.own, entry?.before, entry?.after].forEach(addSnapshot);
+    // 剧情接回还没处理时，原线的基准快照存在接回标记里，也算在用
+    addSnapshot(meta[V2.branchMerge]?.basePrev);
     const sheetsData = BASE.sheetsData.context;
     sheetsData.forEach(sheet => addSnapshot({ current: sheet.hashSheet }));
 

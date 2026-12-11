@@ -215,6 +215,7 @@ export function cachedMap(path) {
 }
 
 let drawing = false;
+const failedAutoMaps = new Set();
 
 /**
  * 让 AI 画当前地点（ai 模式）；同一地点画过就用缓存
@@ -263,9 +264,15 @@ export async function drawAiMap(force = false, size = mapSize()) {
 /** 收到新消息后：ai 模式且到了新地点时，在后台画一张 */
 export async function maybeDrawOnNewPlace() {
     if (mapMode() !== 'ai') return null;
+    let key = '';
     try {
+        // 这个地点自动画失败过就不再每条消息重试（每次都是一个额外请求）；手动点重画不受影响
+        const tree = buildLocationTree(USER.getContext().chat || [], BASE.getLastestSheets() || []);
+        key = `${USER.getContext().chatId ?? ''}\u0000${currentPlacePath(tree) || ''}`;
+        if (failedAutoMaps.has(key)) return null;
         return await drawAiMap(false);
     } catch (error) {
+        if (key) failedAutoMaps.add(key);
         console.warn('[记忆表格 v2] 自动画地图失败', error);
         return null;
     }

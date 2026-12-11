@@ -142,6 +142,8 @@ export async function handleMainAPIRequest(systemPrompt, userPrompt, isSilent = 
         createLoadingToast(true, isSilent).then((r) => {
             if (loadingToast) loadingToast.close();
             suspended = r; // Assign to the outer suspended variable
+            // 点了「中止执行」：让酒馆真的停下这次生成，不要等它跑完再丢结果
+            if (r === true) { try { USER.getContext()?.stopGeneration?.(); } catch (_) { } }
         });
 
         let startTime = Date.now();
@@ -163,7 +165,7 @@ export async function handleMainAPIRequest(systemPrompt, userPrompt, isSilent = 
                 ordered_prompts: messages, // Pass the array directly
                 should_stream: true,      // Re-enable streaming
             });
-            loadingToast.close();
+            loadingToast?.close();
             return suspended ? 'suspended' : response;
         }
 
@@ -173,7 +175,7 @@ export async function handleMainAPIRequest(systemPrompt, userPrompt, isSilent = 
                 systemPrompt: '',
                 trimNames: false, // 不要修剪命名，避免误删表格操作指令
             });
-            loadingToast.close();
+            loadingToast?.close();
             return suspended ? 'suspended' : response;
         }
 
@@ -188,6 +190,8 @@ export async function handleMainAPIRequest(systemPrompt, userPrompt, isSilent = 
         createLoadingToast(true, isSilent).then((r) => {
             if (loadingToast) loadingToast.close();
             suspended = r; // Assign to the outer suspended variable
+            // 点了「中止执行」：让酒馆真的停下这次生成，不要等它跑完再丢结果
+            if (r === true) { try { USER.getContext()?.stopGeneration?.(); } catch (_) { } }
         });
 
         let startTime = Date.now();
@@ -206,7 +210,7 @@ export async function handleMainAPIRequest(systemPrompt, userPrompt, isSilent = 
             systemPrompt: finalSystemPrompt,
             trimNames: false,
         });
-        loadingToast.close();
+        loadingToast?.close();
         return suspended ? 'suspended' : response;
         // --- End: Original logic ---
     }

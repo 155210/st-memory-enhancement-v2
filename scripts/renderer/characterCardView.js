@@ -1071,8 +1071,8 @@ function capture(id, onlyWithTag = false) {
         if (!mes.includes(`<${CS.statusConfig().tag}`)) {
             if (index >= chatLength() - 2) {
                 model = buildModel();
+                // markPresent 只在出场记录真的变了时才保存；这里不再每渲染一条消息就无条件存一次整个聊天
                 CS.markPresent(index, [...model.present]);
-                CS.saveSoon();
             }
             return;
         }

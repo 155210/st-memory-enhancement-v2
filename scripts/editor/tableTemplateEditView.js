@@ -161,7 +161,8 @@ function initializeSelect2Dropdown(dropdownElement) {
 
     updateSelect2Dropdown()
 
-    $(dropdownElement).on('change', function (e, silent) {
+    // 这个函数每次刷新模板页都会调：先解绑再绑，不然处理函数越绑越多，改一次勾选会重复保存、重画很多次
+    $(dropdownElement).off('change.v2select').on('change.v2select', function (e, silent) {
         //if(silent || scope === 'chat') return
         console.log("选择了",silent,$(this).val())
         if (silent) return
@@ -175,7 +176,7 @@ function initializeSelect2Dropdown(dropdownElement) {
     const checkboxForParent = $('<input type="checkbox" class="select2-option-checkbox"/>');
     tableMultipleSelectionDropdown.append(checkboxForParent);
     tableMultipleSelectionDropdown.append(firstOptionText);
-    $('#parentFileBox')?.append(tableMultipleSelectionDropdown);
+    $('#parentFileBox')?.empty().append(tableMultipleSelectionDropdown);
 
     const select2MultipleSelection = $(dropdownElement).next('.select2-container--default');
     if (select2MultipleSelection.length) {

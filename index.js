@@ -39,7 +39,7 @@ import { findActiveOriginal, importOriginalSettingsOnce, offerChatImport, import
 
 console.log("______________________记忆插件：开始加载______________________")
 
-const VERSION = '2.2.45-v2.45'
+const VERSION = '2.2.46-v2.46'
 // v2 的版本检查地址（v2 单独一个仓库，和原版的更新提示互不干扰）
 const V2_MANIFEST_URL = 'https://raw.githubusercontent.com/155210/st-memory-enhancement-v2/refs/heads/master/manifest.json'
 
@@ -781,6 +781,11 @@ export function getTableEditActionsStr() {
  * 替换聊天中的TableEdit标签内的内容
  * @param {*} chat 聊天对象
  */
+/** 格子里的内容写进消息 HTML 前转义，免得被当成网页代码 */
+function escapeHtml(text) {
+    return String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
 export function replaceTableEditTag(chat, newContent) {
     // 处理 mes
     if (/<tableEdit>.*?<\/tableEdit>/gs.test(chat.mes)) {
@@ -822,6 +827,7 @@ async function onChatCompletionPromptReady(eventData) {
     try {
         // 优先处理分步填表模式
         if (USER.tableBaseSetting.step_by_step === true) {
+            if (eventData.dryRun === true) return; // 试算请求不注入，也不刷新「本次发送」记录
             // 仅当插件和AI读表功能开启,注入模式不是关闭注入时才注入
             if (USER.tableBaseSetting.isExtensionAble === true && USER.tableBaseSetting.isAiReadTable === true && USER.tableBaseSetting.injection_mode !== "injection_off") {
                 const tableData = getTablePrompt(eventData, true); // 获取纯净数据
@@ -1007,7 +1013,7 @@ function resolveTableMacros(text) {
         try {
             const cell = targetTable.getCellFromAddress(cellAddress);
             const cellValue = cell ? cell.data.value : undefined;
-            return cellValue !== undefined ? cellValue : `<span style="color: orange">[GET: 在 "${tableName}" 中未找到单元格 "${cellAddress}"]</span>`;
+            return cellValue !== undefined ? escapeHtml(cellValue) : `<span style="color: orange">[GET: 在 "${tableName}" 中未找到单元格 "${cellAddress}"]</span>`;
         } catch (error) {
             console.error(`Error resolving GET macro for ${tableName}:${cellAddress}`, error);
             return `<span style="color: red">[GET: 处理时出错]</span>`;
@@ -1483,6 +1489,13 @@ jQuery(async () => {
                 await updateSheetsView()
                 return EDITOR.success(`剧情接回完成：重放 ${st.floors} 层，执行 ${st.commands} 条指令，补上 ${st.patched} 处原线的变化`)
             }
+            // 改了 10 轮勾选还没确认：放回原线的表格，说一声，不留一份重放到一半的表格在内存里
+            if (originals) {
+                restoreOriginals(originals)
+                loadSheetsFilled(BASE.getLastSheetsPiece().piece)
+                await updateSheetsView()
+            }
+            EDITOR.warning('勾选改了 10 轮还没确认，已放回原线的表格，没有存；想再处理时点设置里的「处理剧情接回」')
         } catch (error) {
             EDITOR.error('处理剧情接回失败，聊天没有保存，可以点设置里的「处理剧情接回」再试', error.message, error)
         } finally {
@@ -1513,7 +1526,7 @@ jQuery(async () => {
         if (!ok) return
         const batch = Math.max(1, parseInt(formValue('v2_backfill_batch')) || 5)
         USER.tableBaseSetting.v2_backfill_batch = batch
-        const plan = planBackfill({ from: parseInt(formValue('v2_backfill_from')) || 0, to: parseInt(formValue('v2_backfill_to')), batch })
+        const plan = planBackfill({ from: parseInt(formValue('v2_backfill_from')) || 0, to: Number.isNaN(parseInt(formValue('v2_backfill_to'))) ? undefined : parseInt(formValue('v2_backfill_to')), batch })
         if (!plan.batches.length) return EDITOR.error('选的范围里没有 AI 回复')
         const chars = plan.batches.flatMap(b => b.floors).reduce((n, i) => n + String(chat[i]?.mes || '').length, 0)
         const sure = await confirmPopup(`<div style="text-align:left">
@@ -1556,7 +1569,7 @@ jQuery(async () => {
         if (!ok) return
         const selection = selectFloors({
             from: parseInt(formValue('v2_fusion_from')) || 0,
-            to: parseInt(formValue('v2_fusion_to')),
+            to: Number.isNaN(parseInt(formValue('v2_fusion_to'))) ? undefined : parseInt(formValue('v2_fusion_to')),
             pattern: formValue('v2_fusion_pattern'),
             dateFrom: formValue('v2_fusion_date_from'),
             dateTo: formValue('v2_fusion_date_to'),

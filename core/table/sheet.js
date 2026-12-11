@@ -268,8 +268,10 @@ export class Sheet extends SheetBase {
             const rowsArray = rows.split('\n').filter(line => {
                 line = line.trim();
                 if (!line) return false;
-                const parts = line.split(',');
-                const str1 = parts?.[1] ?? ""; // 字符串1对应索引1
+                // 行文字是「行号,第一列,…」：第一列里带逗号时不能只拿逗号前的一截，按行号取格子原文
+                const rowNo = parseInt(line.split(',')[0]);
+                const firstCell = Number.isInteger(rowNo) ? this.findCellByPosition(rowNo + 1, 1) : null;
+                const str1 = String(firstCell?.data?.value ?? line.split(',')[1] ?? '').trim();
                 return chat_content.includes(str1);
             });
             rows = rowsArray.join('\n');

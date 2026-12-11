@@ -182,7 +182,9 @@ export function assembleMessages(entries, coreMessages, substitute = (t) => t, s
 function substitute(text) {
     try {
         const sub = USER.getContext()?.substituteParams;
-        return typeof sub === 'function' ? sub(text) : text;
+        // 本插件自己的宏先去掉：预设里写了 {{tablePrompt}} 的话，每次额外请求都会把整张表再带一遍
+        const cleaned = String(text ?? '').replace(/\{\{\s*(tablePrompt|tableData|GET_ALL_TABLES_JSON)\s*\}\}/g, '');
+        return typeof sub === 'function' ? sub(cleaned) : cleaned;
     } catch (_) {
         return text;
     }

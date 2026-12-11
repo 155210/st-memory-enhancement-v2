@@ -168,6 +168,8 @@ export class SheetBase {
 
     loadJson(json) {
         Object.assign(this, JSON.parse(JSON.stringify(json)));
+        // 保存时普通格子不存类型：读回来补上，不然按内容重建表格时认不出旧格子，每个正文格子都新建一份
+        this.cellHistory.forEach(c => { if (c && !c.type) c.type = Cell.CellType.cell; });
         if(this.cellHistory.length > 0) this.loadCells()
         if(this.content) this.rebuildHashSheetByValueSheet(this.content)
         if(this.sourceData) this.source.data = this.sourceData

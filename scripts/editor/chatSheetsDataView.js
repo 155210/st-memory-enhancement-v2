@@ -65,7 +65,7 @@ async function pasteTable() {
     if (confirmation) {
         if (copyTableData) {
             const tables = JSON.parse(copyTableData)
-            if (!tables.mate === 'chatSheets') return EDITOR.error("导入失败：文件格式不正确")
+            if (!(tables.mate?.type === 'chatSheets')) return EDITOR.error("导入失败：文件格式不正确")
             BASE.applyJsonToChatSheets(tables)
             await renderSheetsDOM()
             EDITOR.success('粘贴成功')
@@ -222,7 +222,8 @@ function setTableEditTips(tableEditTips) {
 
 async function cellDataEdit(cell) {
     const result = await EDITOR.callGenericPopup("编辑单元格", EDITOR.POPUP_TYPE.INPUT, cell.data.value, { rows: 3 })
-    if (result) {
+    // 取消返回的不是字符串；清空后点确定返回空字符串，也要生效
+    if (typeof result === 'string' && result !== cell.data.value) {
         cell.editCellData({ value: result })
         refreshContextView();
         if (cell.type === Cell.CellType.column_header) BASE.refreshTempView(true)
@@ -322,7 +323,9 @@ export function cellClickEditModeEvent(cell) {
         cell.element.addEventListener('blur', (e) => {
             e.stopPropagation();
             e.preventDefault();
-            cell.data.value = cell.element.textContent.trim()
+            // 走 editCell：留下历史并保存；直接改 data.value 是改旧格子本身，不留历史也不保存，刷新就丢
+            const next = cell.element.textContent.trim()
+            if (next !== String(cell.data.value ?? '')) cell.newAction(Cell.CellAction.editCell, { value: next })
         })
     }
 

@@ -55,7 +55,9 @@ export const createProxyWithUserSetting = (target, allowEmpty = false) => {
                 USER.getSettings()[target] = {}; // 初始化，如果不存在
             }
             USER.getSettings()[target][property] = value;
-            USER.saveSettings();
+            // 合并保存：每写一项就立刻整份发一次，连着改几项会连发几次
+            if (typeof USER.saveSettingsDebounced === 'function') USER.saveSettingsDebounced();
+            else USER.saveSettings();
             return true;
         },
     })

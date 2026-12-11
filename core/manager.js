@@ -52,6 +52,7 @@ export const USER = {
     getSettings: () => APP.power_user,
     getExtensionSettings: () => APP.extension_settings,
     saveSettings: () => APP.saveSettings(),
+    saveSettingsDebounced: () => (typeof APP.saveSettingsDebounced === 'function' ? APP.saveSettingsDebounced() : APP.saveSettings()),
     saveChat: () => {
         // --- 修复逻辑开始 ---
         try {
@@ -269,9 +270,9 @@ export const BASE = {
         USER.saveChat()
     },
     reSaveAllChatSheets(sheets) {
-        BASE.sheetsData.context = []
         const {piece} = USER.getChatPiece()
         if(!piece) return EDITOR.error("没有记录载体，表格是保存在聊天记录中的，请聊至少一轮后再重试")
+        BASE.sheetsData.context = []
         sheets.forEach(sheet => {
             sheet.save(piece, true)
         })
@@ -290,6 +291,8 @@ export const BASE = {
             return { deep: -1, piece: BASE.initHashSheet() }
         }
         const startIndex = deepStartAtLastest ? chat.length - deep - 1 : deep;
+        // 不再只看 1000 条：插件关了很久再打开时，1000 条内没有快照会被当成空表，之后的填表就从空表开始
+        cutoff = Infinity;
         for (let i = startIndex;
             direction === 'up' ? (i >= 0 && i >= startIndex - cutoff) : (i < chat.length && i < startIndex + cutoff);
             direction === 'up' ? i-- : i++) {

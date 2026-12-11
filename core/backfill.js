@@ -49,7 +49,7 @@ export function planBackfill({ from = 0, to, batch } = {}) {
         if (snapshotHasRows(m)) lastFilled = i; else lastEmpty = i;
     });
     const start = Math.max(Number(from) || 0, lastFilled + 1);
-    const end = Math.min(to ?? chat.length - 1, chat.length - 1);
+    const end = Math.min(Number.isFinite(Number(to ?? NaN)) ? Number(to) : chat.length - 1, chat.length - 1);
     const batches = [];
     let floors = [];
     let aiCount = 0;

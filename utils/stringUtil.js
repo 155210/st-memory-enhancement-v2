@@ -129,7 +129,7 @@ export function parseLooseDict(str) {
         }
 
         // 压缩逗号后的分隔空白
-        result[key] = value.trim().replace(/(?<=[，,])\s*/g, '');
+        result[key] = value.trim().replace(/([，,])\s*/g, '$1');
 
         // 跳过分隔符和空格
         while (i < len && (content[i] === ',' || content[i] === '，' || content[i] === ' ' ||
