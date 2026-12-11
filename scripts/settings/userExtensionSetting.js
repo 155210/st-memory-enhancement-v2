@@ -6,7 +6,7 @@ import { applyTheme, normalizeTheme } from '../../core/themes.js';
 import {updateSystemMessageTableStatus, updateAlternateTable} from "../renderer/tablePushToChat.js";
 import {rebuildSheets , modifyRebuildTemplate, newRebuildTemplate, deleteRebuildTemplate, exportRebuildTemplate, importRebuildTemplate, triggerStepByStepNow} from "../runtime/absoluteRefresh.js";
 import {generateDeviceId} from "../../utils/utility.js";
-import {updateModelList, handleApiTestRequest ,processApiKey} from "./standaloneAPI.js";
+import {updateModelList, handleApiTestRequest ,processApiKey, getDecryptedApiKey} from "./standaloneAPI.js";
 import {filterTableDataPopup} from "../../data/pluginSetting.js";
 import {initRefreshTypeSelector} from "../runtime/absoluteRefresh.js";
 import {rollbackVersion} from "../../services/debugs.js";
@@ -632,8 +632,10 @@ function InitBinging() {
         apiKeyDebounceTimer = setTimeout(async () => {
             try {
                 const rawKey = $(this).val();
-                const result = processApiKey(rawKey, generateDeviceId());
+                const deviceId = generateDeviceId();
+                const result = processApiKey(rawKey, deviceId);
                 USER.IMPORTANT_USER_PRIVACY_DATA.custom_api_key = result.encryptedResult.encrypted || result.encryptedResult;
+                USER.IMPORTANT_USER_PRIVACY_DATA.custom_api_key_device = deviceId;
                 USER.saveSettings && USER.saveSettings(); // 保存设置
                 EDITOR.success(result.message);
             } catch (error) {
@@ -786,7 +788,12 @@ export function renderSetting() {
 
     // private data
     $('#custom_api_url').val(USER.IMPORTANT_USER_PRIVACY_DATA.custom_api_url || '');
-    $('#custom_api_key').val(USER.IMPORTANT_USER_PRIVACY_DATA.custom_api_key || '');
+    // 输入框里放解开后的 Key：放加密串的话，在上面改一个字就会把整串当成新 Key 再加密一次
+    $('#custom_api_key').val('');
+    getDecryptedApiKey().then(key => {
+        if (key && /^[\x20-\x7e]+$/.test(key)) $('#custom_api_key').val(key);
+        else if (USER.IMPORTANT_USER_PRIVACY_DATA.custom_api_key) $('#custom_api_key').attr('placeholder', '已保存的 Key 在这台设备上解不开，请重新填一次');
+    });
     $('#custom_model_name').val(USER.IMPORTANT_USER_PRIVACY_DATA.custom_model_name || '');
     $('#table_proxy_address').val(USER.IMPORTANT_USER_PRIVACY_DATA.table_proxy_address || '');
     $('#table_proxy_key').val(USER.IMPORTANT_USER_PRIVACY_DATA.table_proxy_key || '');

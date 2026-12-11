@@ -1,5 +1,5 @@
 import { V2 } from './core/v2keys.js';
-import { dedupeAppendColumns, findRowByName, isNameKeyedSheet, mergeDuplicateRows, mergeNameCells, writeRowValues } from './core/rowIdentity.js';
+import { dedupeAppendColumns, findRowByName, isNameKeyedSheet, mergeDuplicateRows, mergeNameCells, parseNameCell, writeRowValues } from './core/rowIdentity.js';
 import { syncChatSheetsWithTemplates } from './core/templateSync.js';
 import { buildTieredRows, computeTiers, tierConfig } from './core/sendTiers.js';
 import { planBackfill, runBackfill } from './core/backfill.js';
@@ -467,7 +467,8 @@ export function parseTableEditTag(piece, mesIndex = -1, ignoreCheck = false) {
     const sheets = BASE.hashSheetsToSheets(fillMissingSheets(BASE.getPieceHash(prePiece), prePiece)).filter(sheet => sheet.enable && sheet.sendToContext !== false && !isArchiveSheet(sheet))
     console.log("执行指令时的信息", sheets)
     // 最新一层：程序管大总结时，不执行 AI 对大总结的增删和对事件历史的删除；重建老楼层照旧执行
-    const live = mesIndex === -1
+    // 重建的正好是最新一层（改了最新回复、撤销本轮）时规则和实时一样，不然撤销一次 AI 的增删就又生效了
+    const live = mesIndex === -1 || piece === USER.getChatPiece().piece
     for (const EditAction of sortActions(tableEditActions)) {
         executeAction(EditAction, sheets, { live })
     }
@@ -606,8 +607,26 @@ function executeAction(EditAction, sheets, options = {}) {
                     const found = findRowByName(sheet, incomingName)
                     if (found.ambiguous.length) return reportRowIdentity(sheet, `外号「${incomingName}」同时对上了 ${found.ambiguous.join('、')}，这条更新已跳过`)
                     if (found.rowIndex !== -1) rowIndex = found.rowIndex
-                    // 表里没有这个人：当作新角色插入，不去改行号指向的另一个人
-                    else return executeAction({...EditAction, type:'insert'}, sheets, options)
+                    else {
+                        // 改名：写成「新名|旧名」时，按后面的旧名找到那一行，新名成为主名，旧名留作外号，资料不拆成两行
+                        const parsed = parseNameCell(incomingName)
+                        const renameRow = parsed.aliases.map(alias => findRowByName(sheet, alias)).find(hit => hit.rowIndex !== -1 && !hit.ambiguous.length)
+                        if (renameRow) {
+                            const nameCell = sheet.findCellByPosition(renameRow.rowIndex + 1, 1)
+                            const oldNames = parseNameCell(nameCell?.data?.value)
+                            const merged = mergeNameCells(parsed.primary, [oldNames.primary, ...oldNames.aliases, ...parsed.aliases].join('|'))
+                            if (nameCell) nameCell.newAction(Cell.CellAction.editCell, { value: merged }, false)
+                            const key = 0 in action.data ? 0 : '0'
+                            writeRowValues(sheet, renameRow.rowIndex, { ...action.data, [key]: merged }, keyedByName)
+                            break
+                        }
+                        // 表里没有这个人：当作新角色插入，不去改行号指向的另一个人；行号本来指着别人时说一声，改名的话能看出来
+                        if (rowNameMismatch) {
+                            const pointed = parseNameCell(sheet.findCellByPosition(rowIndex + 1, 1)?.data?.value).primary
+                            reportRowIdentity(sheet, `updateRow 第 ${rowIndex} 行是「${pointed}」，名字却写的是「${parsed.primary}」：已当作新角色插入。如果是改名，请让 AI 写成「${parsed.primary}|${pointed}」，或手动合并这两行`)
+                        }
+                        return executeAction({...EditAction, type:'insert'}, sheets, options)
+                    }
                 }
             } else if (!hasRowIndex) {
                 // 漏写行号又没法按名字找时，不再默认改第 0 行（P3）
@@ -921,6 +940,11 @@ async function onMessageEdited(this_edit_mes_id) {
     if (chat.is_user === true || USER.tableBaseSetting.isAiWriteTable === false) return
     try {
         handleEditStrInMessage(chat, parseInt(this_edit_mes_id))
+        // 改的是最新一条：这层重建后，任务清理和大总结检查也重做一遍
+        if (chat === USER.getChatPiece().piece) {
+            if (cleanFinishedTasks(chat)) USER.saveChat()
+            runSummaryAfterFill(chat).then(log => { if (log.length) updateSheetsView() })
+        }
     } catch (error) {
         EDITOR.error("记忆插件：表格编辑失败\n原因：", error.message, error)
     }
@@ -1083,11 +1107,17 @@ async function onMessageSwiped(chat_id) {
 /**
  * 恢复指定层数的表格
  */
-export async function undoSheets(deep) {
+export async function undoSheets(deep, { rerun = false } = {}) {
     const {piece, deep:findDeep} = BASE.getLastSheetsPiece(deep)
     if(findDeep === -1) return
     console.log("撤回表格数据", piece, findDeep)
     handleEditStrInMessage(piece, findDeep, true)
+    // 重建只重新执行这条消息里的 AI 指令：程序做的任务清理要重做一遍，大总结也重新检查（之前写过的有缓存，不会多花请求）
+    if (rerun && piece === USER.getChatPiece().piece) {
+        try { cleanFinishedTasks(piece) } catch (error) { console.warn('[记忆增强 v2] 重建后清理任务失败', error) }
+        runSummaryAfterFill(piece).then(log => { if (log.length) updateSheetsView() })
+    }
+    await USER.saveChat()
     updateSheetsView()
 }
 
@@ -1383,7 +1413,7 @@ jQuery(async () => {
         try {
             const chat = USER.getContext().chat
             const last = marker.mergedStart + marker.count - 1
-            const done = marker.status === 'done' ? `<p style="color:var(--SmartThemeQuoteColor)">这次接回已经按方案 ${esc(marker.mode)} 处理过了；再选一次会重新处理。</p>` : ''
+            const done = marker.status === 'done' ? `<p style="color:var(--SmartThemeQuoteColor)">这次接回已经按方案 ${esc(marker.mode)} 处理过了。${marker.mode === 'B' ? '再选一次会重新处理。' : '原线当时的表格已经被处理结果替换，不能再改选 A 或 B；想重来只能选 C 让 AI 重新填。'}</p>` : ''
             popupForm.v2_branch_merge_mode = 'A'
             const ok = await confirmPopup(`<div class="v2-popup-form" style="text-align:left;display:flex;flex-direction:column;gap:8px">
                 <p>这个聊天是剧情接回生成的：原线第 ${marker.sourceStart} 层起的 ${marker.count} 层接在分支第 ${marker.mergedStart - 1} 层后面，现在是第 ${marker.mergedStart}–${last} 层（楼号 +${marker.offset}${marker.dateShiftDays ? `，日期平移 ${marker.dateShiftDays} 天` : ''}）。这些楼层的表格要怎么接？</p>
@@ -1395,6 +1425,8 @@ jQuery(async () => {
             const mode = popupForm.v2_branch_merge_mode || 'A'
             if (!ok) return EDITOR.info('先用原线的表格；想换办法时点设置里的「处理剧情接回」')
             if (USER.getContext().chat !== chat) return
+            // 按 A 或 C 处理过之后，接回楼层上已经不是原线的表格了：再选 A 会拿处理结果当原线重放，选 B 只会改个标记
+            if (marker.status === 'done' && marker.mode !== 'B' && mode !== 'C') return EDITOR.warning(`这次接回已经按方案 ${marker.mode} 处理过，原线的表格不在了，不能再改选 ${mode}。想重来请选 C`)
             if (mode === 'B') {
                 finishMerge('B')
                 await USER.saveChat()
@@ -1677,6 +1709,13 @@ jQuery(async () => {
     APP.eventSource.on(APP.event_types.MESSAGE_EDITED, onMessageEdited);
     APP.eventSource.on(APP.event_types.MESSAGE_SWIPED, onMessageSwiped);
     APP.eventSource.on(APP.event_types.MESSAGE_DELETED, onChatChanged);
+    // 记下这次生成的类型（normal / swipe / regenerate / continue…），用来判断是不是重 roll；试算和后台请求不算
+    if (APP.event_types.GENERATION_STARTED) {
+        APP.eventSource.on(APP.event_types.GENERATION_STARTED, (type, _options, dryRun) => {
+            if (dryRun || type === 'quiet') return;
+            DERIVED.any.lastGenerationType = type || 'normal';
+        });
+    }
     initCharacterCard();    // 角色资料卡：存正文状态标签、挂在最新一楼下面
 
 

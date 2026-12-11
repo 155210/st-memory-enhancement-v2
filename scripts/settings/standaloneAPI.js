@@ -74,7 +74,9 @@ export function processApiKey(rawKey, deviceId) {
 export async function getDecryptedApiKey() { // Export this function
     try {
         const encrypted = USER.IMPORTANT_USER_PRIVACY_DATA.custom_api_key;
-        const deviceId = localStorage.getItem('st_device_id');
+        // Key 是用保存时那台设备的编号加密的。编号跟着 Key 一起存了的话用它解，
+        // 这样手机和电脑共用一个酒馆时，另一台设备也解得开；老数据没存编号，仍用本机的
+        const deviceId = USER.IMPORTANT_USER_PRIVACY_DATA.custom_api_key_device || localStorage.getItem('st_device_id');
         if (!encrypted || !deviceId) return null;
 
         return await decryptXor(encrypted, deviceId);

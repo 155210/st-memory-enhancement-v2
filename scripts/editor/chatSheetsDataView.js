@@ -854,10 +854,10 @@ function bindDataPage(root) {
 async function undoTable(mesId, tableContainer) {
     if (mesId === -1) return
     //const button = { text: '撤销10轮', result: 3 }
-    const popup = new EDITOR.Popup("撤销指定轮次内的所有手动修改及重整理数据，恢复表格", EDITOR.POPUP_TYPE.CONFIRM, '', { okButton: "撤销本轮", cancelButton: "取消" });
+    const popup = new EDITOR.Popup("撤销指定轮次内的所有手动修改及重整理数据，恢复表格。<br>这一层会从上一层的表格出发，重新执行这条回复里的填表指令：这一层上手动改过的格子不会保留；程序写的大总结会重新检查一遍。", EDITOR.POPUP_TYPE.CONFIRM, '', { okButton: "撤销本轮", cancelButton: "取消" });
     const result = await popup.show()
     if (result) {
-        await undoSheets(0)
+        await undoSheets(0, { rerun: true })
         EDITOR.success('恢复成功')
     }
 }

@@ -1,3 +1,4 @@
+import { isSystemNotice } from './chatText.js';
 import { DERIVED, USER } from './manager.js';
 
 /**
@@ -13,7 +14,7 @@ const CONDITION = /^(.+?)(?:\.行数)?\s*(>=|<=|==|!=|>|<|=)\s*(-?\d+)$/;
 /** 本轮是第几轮（AI 回复数 + 1） */
 export function currentTurn() {
     const chat = USER.getContext().chat || [];
-    return chat.filter(m => m && !m.is_user && !m.is_system).length + 1;
+    return chat.filter(m => m && !m.is_user && !isSystemNotice(m)).length + 1;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { isSystemNotice } from './chatText.js';
 import { BASE, USER } from './manager.js';
 import { V2 } from './v2keys.js';
 import { loadSheetsFilled } from './sheetRepair.js';
@@ -54,7 +55,7 @@ export function planBackfill({ from = 0, to, batch } = {}) {
     let aiCount = 0;
     for (let i = start; i <= end; i++) {
         const m = chat[i];
-        if (!m || m.is_system) continue;
+        if (!m || isSystemNotice(m)) continue;
         floors.push(i);
         if (!m.is_user) aiCount++;
         if (!m.is_user && aiCount === size) {

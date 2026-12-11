@@ -12,6 +12,9 @@ import { stripColumnMark } from './rowIdentity.js';
 
 const RULE_KEYS = ['note', 'initNode', 'insertNode', 'updateNode', 'deleteNode'];
 
+// 从模板建聊天表时，名字里的第一个「模板」会被换成「表格」（core/table/sheet.js）；找表时两种名字都认，
+// 不然名字带「模板」的每同步一次就多建一张、再把上一张停用
+const chatNameOf = (name) => String(name ?? '').replace('模板', '表格');
 const headerValues = (sheet) => (sheet.getCellsByRowIndex(0) || []).slice(1).map(cell => String(cell?.data?.value ?? ''));
 
 /**
@@ -25,7 +28,7 @@ export function syncChatSheetsWithTemplates(chatSheets, templates, dryRun = fals
     for (const templateData of templates) {
         if (templateData.enable === false) continue;
         const template = new BASE.SheetTemplate(templateData.uid);
-        const sheet = chatSheets.find(s => s.name === template.name);
+        const sheet = chatSheets.find(s => s.name === template.name) || chatSheets.find(s => s.name === chatNameOf(template.name));
         if (!sheet) {
             report.added.push(template.name);
             if (!dryRun) chatSheets.push(BASE.createChatSheetByTemp(templateData));
@@ -60,7 +63,7 @@ export function syncChatSheetsWithTemplates(chatSheets, templates, dryRun = fals
         }
         if (changed) report.updated.push(sheet.name);
     }
-    const known = new Set(templates.map(t => new BASE.SheetTemplate(t.uid).name));
+    const known = new Set(templates.flatMap(t => { const name = new BASE.SheetTemplate(t.uid).name; return [name, chatNameOf(name)]; }));
     for (const sheet of chatSheets) {
         if (sheet.enable === false || known.has(sheet.name)) continue;
         report.disabled.push(sheet.name);

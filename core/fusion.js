@@ -1,3 +1,4 @@
+import { isSystemNotice } from './chatText.js';
 import { BASE, USER } from './manager.js';
 import { loadSheetsFilled } from './sheetRepair.js';
 import { collectNames, findRolesInText, insertSummaryByRange, parseSummaryOutput, summaryConfig, summaryHooks } from './summaryManager.js';
@@ -47,7 +48,7 @@ export function selectFloors({ from = 0, to, pattern = '', dateFrom = '', dateTo
     const floors = [];
     for (let i = 0; i <= end; i++) {
         const m = chat[i];
-        if (!m || m.is_system) continue;
+        if (!m || isSystemNotice(m)) continue;
         current = floorDate(m.mes) ?? current;
         if (i < from) continue;
         if (lo && (current === null || current < lo)) continue;

@@ -62,12 +62,11 @@ export const USER = {
             if (isGroup) {
                 console.log("[ST-Memory] 检测到群组 (selected_group active)，调用 saveGroupChat");
                 
+                // 酒馆自己的保存会分清单聊和群聊；saveGroupChat 不带群组编号调用时找不到群，等于没存
+                const contextSave = APP.getContext?.()?.saveChat;
+                if (typeof contextSave === 'function') return contextSave();
                 if (typeof APP.saveGroupChat === 'function') {
-                    return APP.saveGroupChat();
-                } 
-                // 最后的兜底
-                if (typeof saveGroupChat === 'function') {
-                    return saveGroupChat();
+                    return APP.saveGroupChat(APP.getContext?.()?.groupId ?? APP.selected_group, true);
                 }
                 console.error("[ST-Memory] 无法找到 saveGroupChat 函数！");
             }
@@ -86,6 +85,10 @@ export const USER = {
         const lastChat = chats[chats.length - 1];
         const isIncludeEndIndex = (!lastChat) || lastChat.is_user === true;
         if(isIncludeEndIndex) return {isSwipe: false}
+        // 最后一条不是用户消息不一定是重 roll：群聊里几个角色连着回复、空输入让 AI 接着说也是这样。
+        // 酒馆开始生成时会说这次是什么类型，记到了的话按它来；这两种情况要发最新的表格，不能发上一层的
+        const type = DERIVED.any.lastGenerationType
+        if (type !== undefined && type !== 'swipe' && type !== 'continue' && type !== 'regenerate') return {isSwipe: false}
         const {deep} = USER.getChatPiece()
         return {isSwipe: true, deep}
     },
