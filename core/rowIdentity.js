@@ -30,9 +30,21 @@ export function stripColumnMark(header) {
 
 // # 列：段之间用「；」，段内条目用「/」
 const SEGMENT_SPLIT = /[；;]/;
-const ITEM_SPLIT = /(?<!\d)[/／]|[/／](?!\d)/;   // 6/1 这种日期不拆
+/** 按斜杠拆条目；两边都是数字的斜杠不拆（6/1 这种日期）。不用正则的后行断言：旧版 iOS Safari 不支持，会让整个插件加载失败 */
+export function splitSlashItems(text) {
+    const s = String(text ?? '');
+    const out = [];
+    let current = '';
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if ((c === '/' || c === '／') && !(/\d/.test(s[i - 1] || '') && /\d/.test(s[i + 1] || ''))) { out.push(current); current = ''; }
+        else current += c;
+    }
+    out.push(current);
+    return out;
+}
 const itemKey = (item) => normalize(item).replace(/[。.,，、!！]+$/, '');
-const splitItems = (text) => clean(text).split(SEGMENT_SPLIT).flatMap(seg => seg.split(ITEM_SPLIT)).map(clean).filter(Boolean);
+const splitItems = (text) => clean(text).split(SEGMENT_SPLIT).flatMap(seg => splitSlashItems(seg)).map(clean).filter(Boolean);
 
 /**
  * 去掉 # 列里重复的条目：AI 常把整格旧内容连同新内容一起写回来，追加后同样的话出现好几遍
@@ -40,7 +52,7 @@ const splitItems = (text) => clean(text).split(SEGMENT_SPLIT).flatMap(seg => seg
  */
 export function dedupeAppendText(text) {
     const seen = new Set();
-    return clean(text).split(SEGMENT_SPLIT).map(seg => seg.split(ITEM_SPLIT).map(clean).filter(item => {
+    return clean(text).split(SEGMENT_SPLIT).map(seg => splitSlashItems(seg).map(clean).filter(item => {
         const key = itemKey(item);
         if (!key || seen.has(key)) return false;
         seen.add(key);
@@ -136,11 +148,21 @@ export function findRowByName(sheet, name, { allowAlias = true } = {}) {
  * @param {boolean} keepOnEmpty 新值为空时是否保留原值
  */
 export function resolveCellWrite(header, oldValue, newValue, isNameColumn = false, keepOnEmpty = true) {
-    const next = clean(newValue);
+    let next = clean(newValue);
     const prev = clean(oldValue);
     if (!next) return keepOnEmpty || !prev ? undefined : '';   // 角色类表空值不覆盖；其他表照原版允许清空
-    // 分档发送时长格子被截成「前半段…」或「…最后一段」，AI 原样抄回来时不覆盖原文
-    if (prev && next.includes('…') && next.split('…').every(part => !part || prev.includes(part))) return undefined;
+    // 分档发送时长格子被截成「前半段…」或「…最后一段」，AI 会把截短的那段抄回来，后面再接新内容。
+    // 抄回来的部分原文里本来就有：丢掉它，只把真正新写的接在原文后面，原文一个字不动
+    let echoed = false;
+    if (prev && next.includes('…')) {
+        const parts = next.split(/[…；;]/).map(part => clean(part).replace(/^[，,、\s]+|[，,、\s]+$/g, '')).filter(Boolean);
+        if (parts.some(part => prev.includes(part))) {
+            const fresh = parts.filter(part => !prev.includes(part)).join('；');
+            if (!fresh) return undefined;
+            next = fresh;
+            echoed = true;
+        }
+    }
     if (isNameColumn) {
         const merged = mergeNameCells(prev, next);
         return merged === prev ? undefined : merged;
@@ -158,6 +180,7 @@ export function resolveCellWrite(header, oldValue, newValue, isNameColumn = fals
             return `${base}；${fresh}`;
         }
         default:
+            if (echoed) return `${prev}；${next}`;
             return next === prev ? undefined : next;
     }
 }

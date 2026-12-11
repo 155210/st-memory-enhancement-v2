@@ -1,3 +1,4 @@
+import { fillMissingSheets } from '../../core/sheetRepair.js';
 import { summaryConfig } from '../../core/summaryManager.js';
 import { V2 } from '../../core/v2keys.js';
 import { BASE, DERIVED, EDITOR, SYSTEM, USER } from '../../core/manager.js';
@@ -64,7 +65,7 @@ async function pasteTable() {
     if (confirmation) {
         if (copyTableData) {
             const tables = JSON.parse(copyTableData)
-            if (!tables.mate === 'chatSheets') return EDITOR.error("导入失败：文件格式不正确")
+            if (!(tables.mate?.type === 'chatSheets')) return EDITOR.error("导入失败：文件格式不正确")
             BASE.applyJsonToChatSheets(tables)
             await renderSheetsDOM()
             EDITOR.success('粘贴成功')
@@ -221,7 +222,8 @@ function setTableEditTips(tableEditTips) {
 
 async function cellDataEdit(cell) {
     const result = await EDITOR.callGenericPopup("编辑单元格", EDITOR.POPUP_TYPE.INPUT, cell.data.value, { rows: 3 })
-    if (result) {
+    // 取消返回的不是字符串；清空后点确定返回空字符串，也要生效
+    if (typeof result === 'string' && result !== cell.data.value) {
         cell.editCellData({ value: result })
         refreshContextView();
         if (cell.type === Cell.CellType.column_header) BASE.refreshTempView(true)
@@ -321,7 +323,9 @@ export function cellClickEditModeEvent(cell) {
         cell.element.addEventListener('blur', (e) => {
             e.stopPropagation();
             e.preventDefault();
-            cell.data.value = cell.element.textContent.trim()
+            // 走 editCell：留下历史并保存；直接改 data.value 是改旧格子本身，不留历史也不保存，刷新就丢
+            const next = cell.element.textContent.trim()
+            if (next !== String(cell.data.value ?? '')) cell.newAction(Cell.CellAction.editCell, { value: next })
         })
     }
 
@@ -853,10 +857,10 @@ function bindDataPage(root) {
 async function undoTable(mesId, tableContainer) {
     if (mesId === -1) return
     //const button = { text: '撤销10轮', result: 3 }
-    const popup = new EDITOR.Popup("撤销指定轮次内的所有手动修改及重整理数据，恢复表格", EDITOR.POPUP_TYPE.CONFIRM, '', { okButton: "撤销本轮", cancelButton: "取消" });
+    const popup = new EDITOR.Popup("撤销指定轮次内的所有手动修改及重整理数据，恢复表格。<br>这一层会从上一层的表格出发，重新执行这条回复里的填表指令：这一层上手动改过的格子不会保留；程序写的大总结会重新检查一遍。", EDITOR.POPUP_TYPE.CONFIRM, '', { okButton: "撤销本轮", cancelButton: "取消" });
     const result = await popup.show()
     if (result) {
-        await undoSheets(0)
+        await undoSheets(0, { rerun: true })
         EDITOR.success('恢复成功')
     }
 }
@@ -880,7 +884,7 @@ async function renderSheetsDOM(mesId = -1) {
     else DERIVED.any.isRenderLastest = false;
     DERIVED.any.renderDeep = deep;
 
-    const sheets = BASE.hashSheetsToSheets(BASE.getPieceHash(piece));
+    const sheets = BASE.hashSheetsToSheets(fillMissingSheets(BASE.getPieceHash(piece), piece));
     sheets.forEach((sheet) => {
         sheet.hashSheet = sheet.hashSheet.filter((row) => {
             return (sheet.cells.get(row[0])?.isDeleted !== true);

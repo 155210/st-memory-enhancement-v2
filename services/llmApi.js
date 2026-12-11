@@ -15,7 +15,7 @@ export class LLMApiService {
             api_key: config.api_key || "",
             model_name: config.model_name || "gpt-3.5-turbo",
             system_prompt: config.system_prompt || "You are a helpful assistant.",
-            temperature: config.temperature || 1.0,
+            temperature: Number.isFinite(Number(config.temperature)) && config.temperature !== '' && config.temperature !== null && config.temperature !== undefined ? Number(config.temperature) : 1.0,   // 0 是合法的温度
             max_tokens: config.max_tokens || 100000,
             stream: config.stream || false,
             signal: config.signal || undefined,   // AbortSignal：外面要停时中断请求
@@ -27,7 +27,8 @@ export class LLMApiService {
             throw new Error("输入内容不能为空");
         }
 
-        if (!this.config.api_url || !this.config.api_key || !this.config.model_name) {
+        // Key 可以为空：本地接口（Ollama、LM Studio 等）不需要
+        if (!this.config.api_url || !this.config.model_name) {
             throw new Error("API配置不完整");
         }
 
@@ -73,7 +74,7 @@ export class LLMApiService {
                     if (!streamCallback || typeof streamCallback !== 'function') {
                         throw new Error("流式模式下必须提供有效的streamCallback函数");
                     }
-                    const streamGenerator = await ChatCompletionService.processRequest(requestData, {}, false); // extractData = false for stream
+                    const streamGenerator = await ChatCompletionService.processRequest(requestData, {}, false, this.config.signal ?? null); // extractData = false for stream
                     let fullResponse = '';
                     for await (const chunk of streamGenerator()) {
                         if (chunk.text) {
@@ -83,7 +84,7 @@ export class LLMApiService {
                     }
                     return this.#cleanResponse(fullResponse);
                 } else {
-                    const responseData = await ChatCompletionService.processRequest(requestData, {}, true); // extractData = true for non-stream
+                    const responseData = await ChatCompletionService.processRequest(requestData, {}, true, this.config.signal ?? null); // extractData = true for non-stream
                     if (!responseData || !responseData.content) {
                         throw new Error("通过内部路由获取响应失败或响应内容为空");
                     }
@@ -200,8 +201,8 @@ export class LLMApiService {
                     console.log(`[Stream] Custom API processing line: "${trimmedLine}"`); // Log processed line
 
                     try {
-                        if (trimmedLine.startsWith('data: ')) {
-                            const dataStr = trimmedLine.substring(6).trim();
+                        if (trimmedLine.startsWith('data:')) {   // 有的服务写成不带空格的 data:{...}
+                            const dataStr = trimmedLine.substring(5).trim();
                             if (dataStr === '[DONE]') {
                                 console.log('[Stream] Custom API received [DONE] marker.'); // Log DONE marker
                                 continue; // Skip further processing for this line

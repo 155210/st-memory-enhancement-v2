@@ -1,3 +1,4 @@
+import { loadSheetsFilled } from '../../core/sheetRepair.js';
 import {BASE, DERIVED, EDITOR, SYSTEM, USER} from '../../core/manager.js';
 import { Cell } from '../../core/table/cell.js';
 import {estimateTokenCount} from "../settings/standaloneAPI.js";
@@ -42,7 +43,7 @@ async function updataTableStatisticsData(container) {
     const { piece, deep } = BASE.getLastSheetsPiece();
     const sheetsData = BASE.sheetsData.context;
     if (!piece || !BASE.getPieceHash(piece)) return;
-    const sheets = BASE.hashSheetsToSheets(BASE.getPieceHash(piece));
+    const sheets = loadSheetsFilled(piece);
     const cellHistories = sheetsData.map(sheet => sheet.cellHistory);
     const sheetDataPrompt = sheets.map((sheet, index) => sheet.getTableText(index)).join('\n')
     const sheetsValueCount = estimateTokenCount(sheetDataPrompt);
@@ -87,6 +88,8 @@ async function clearTableStatisticsButton(statisticsContainer) {
     chat.forEach(message => addSnapshot(BASE.getPieceHash(message)));
     const meta = USER.getContext().chatMetadata || {};
     for (const entry of meta[V2.summaryUndo] || []) [entry?.own, entry?.before, entry?.after].forEach(addSnapshot);
+    // 剧情接回还没处理时，原线的基准快照存在接回标记里，也算在用
+    addSnapshot(meta[V2.branchMerge]?.basePrev);
     const sheetsData = BASE.sheetsData.context;
     sheetsData.forEach(sheet => addSnapshot({ current: sheet.hashSheet }));
 

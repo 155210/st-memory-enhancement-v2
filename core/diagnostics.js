@@ -1,3 +1,4 @@
+import { loadSheetsFilled } from './sheetRepair.js';
 import { BASE, DERIVED, EDITOR, USER } from './manager.js';
 import { V2 } from './v2keys.js';
 
@@ -37,7 +38,7 @@ function safeSettings() {
 function sheetOverview() {
     const { piece, deep } = BASE.getLastSheetsPiece();
     if (!piece) return { floor: -1, sheets: [] };
-    const sheets = BASE.hashSheetsToSheets(BASE.getPieceHash(piece));
+    const sheets = loadSheetsFilled(piece);
     return {
         floor: deep,
         sheets: sheets.map(sheet => ({

@@ -1,3 +1,4 @@
+import { fillMissingSheets } from './sheetRepair.js';
 import { V2, ORIGINAL, EXTENSION_FOLDER } from './v2keys.js';
 import { TTable } from "./tTableManager.js";
 import applicationFunctionManager from "../services/appFuncManager.js";
@@ -51,6 +52,7 @@ export const USER = {
     getSettings: () => APP.power_user,
     getExtensionSettings: () => APP.extension_settings,
     saveSettings: () => APP.saveSettings(),
+    saveSettingsDebounced: () => (typeof APP.saveSettingsDebounced === 'function' ? APP.saveSettingsDebounced() : APP.saveSettings()),
     saveChat: () => {
         // --- 修复逻辑开始 ---
         try {
@@ -61,12 +63,11 @@ export const USER = {
             if (isGroup) {
                 console.log("[ST-Memory] 检测到群组 (selected_group active)，调用 saveGroupChat");
                 
+                // 酒馆自己的保存会分清单聊和群聊；saveGroupChat 不带群组编号调用时找不到群，等于没存
+                const contextSave = APP.getContext?.()?.saveChat;
+                if (typeof contextSave === 'function') return contextSave();
                 if (typeof APP.saveGroupChat === 'function') {
-                    return APP.saveGroupChat();
-                } 
-                // 最后的兜底
-                if (typeof saveGroupChat === 'function') {
-                    return saveGroupChat();
+                    return APP.saveGroupChat(APP.getContext?.()?.groupId ?? APP.selected_group, true);
                 }
                 console.error("[ST-Memory] 无法找到 saveGroupChat 函数！");
             }
@@ -85,6 +86,10 @@ export const USER = {
         const lastChat = chats[chats.length - 1];
         const isIncludeEndIndex = (!lastChat) || lastChat.is_user === true;
         if(isIncludeEndIndex) return {isSwipe: false}
+        // 最后一条不是用户消息不一定是重 roll：群聊里几个角色连着回复、空输入让 AI 接着说也是这样。
+        // 酒馆开始生成时会说这次是什么类型，记到了的话按它来；这两种情况要发最新的表格，不能发上一层的
+        const type = DERIVED.any.lastGenerationType
+        if (type !== undefined && type !== 'swipe' && type !== 'continue' && type !== 'regenerate') return {isSwipe: false}
         const {deep} = USER.getChatPiece()
         return {isSwipe: true, deep}
     },
@@ -265,9 +270,9 @@ export const BASE = {
         USER.saveChat()
     },
     reSaveAllChatSheets(sheets) {
-        BASE.sheetsData.context = []
         const {piece} = USER.getChatPiece()
         if(!piece) return EDITOR.error("没有记录载体，表格是保存在聊天记录中的，请聊至少一轮后再重试")
+        BASE.sheetsData.context = []
         sheets.forEach(sheet => {
             sheet.save(piece, true)
         })
@@ -286,6 +291,8 @@ export const BASE = {
             return { deep: -1, piece: BASE.initHashSheet() }
         }
         const startIndex = deepStartAtLastest ? chat.length - deep - 1 : deep;
+        // 不再只看 1000 条：插件关了很久再打开时，1000 条内没有快照会被当成空表，之后的填表就从空表开始
+        cutoff = Infinity;
         for (let i = startIndex;
             direction === 'up' ? (i >= 0 && i >= startIndex - cutoff) : (i < chat.length && i < startIndex + cutoff);
             direction === 'up' ? i-- : i++) {
@@ -324,7 +331,7 @@ export const BASE = {
     getLastestSheets(){
         const { piece, deep } = BASE.getLastSheetsPiece();
         if (!piece || !BASE.getPieceHash(piece)) return
-        return BASE.hashSheetsToSheets(BASE.getPieceHash(piece));
+        return BASE.hashSheetsToSheets(fillMissingSheets(BASE.getPieceHash(piece), piece));
     },
     initHashSheet(force = false) {
         if (force || (BASE.sheetsData.context.length === 0)) {

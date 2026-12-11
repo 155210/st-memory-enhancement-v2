@@ -1,3 +1,4 @@
+import { isSystemNotice } from './chatText.js';
 import { BASE, USER } from './manager.js';
 import { V2 } from './v2keys.js';
 import { Cell } from './table/cell.js';
@@ -235,7 +236,7 @@ export function replayMerge(engine, { decisions = new Map(), originals = null } 
     function replayFloors() {
     for (const i of floors) {
         const piece = chat[i];
-        if (!piece || piece.is_user || piece.is_system) continue;
+        if (!piece || piece.is_user || isSystemNotice(piece)) continue;
         const origCur = originals.get(i);
         const text = String(piece.mes ?? '');
         const actions = engine.parseActions(text);
@@ -350,5 +351,6 @@ export function finishMerge(mode, stats = null) {
     marker.mode = mode;
     marker.doneAt = new Date().toISOString();
     if (stats) marker.stats = stats;
-    delete marker.basePrev;
+    // 选 B 时原线的表格原样留着，之后还能改选 A：基准也留着，重放时才对比得准
+    if (mode !== 'B') delete marker.basePrev;
 }

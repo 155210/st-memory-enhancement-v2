@@ -26,3 +26,11 @@ export function cleanChatText(text, tags = ignoredTags()) {
     }
     return out;
 }
+
+/**
+ * 是不是酒馆自己的系统消息（旁白、欢迎语等，带 extra.type）。
+ * 用 /hide 隐藏的楼层也带 is_system，但它们是真正的剧情：回填、融合、接回、数轮次都要算上
+ */
+export function isSystemNotice(message) {
+    return !!message?.is_system && !!message?.extra?.type;
+}

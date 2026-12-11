@@ -4,6 +4,7 @@ import { BASE, DERIVED, EDITOR, SYSTEM, USER } from '../manager.js';
 import { SheetBase } from "./base.js";
 import { cellStyle, filterSavingData } from "./utils.js";
 import { Cell } from "./cell.js";
+import { fillMissingSheets } from "../sheetRepair.js";
 /**
  * 表格类，用于管理表格数据
  * @description 表格类用于管理表格数据，包括表格的名称、域、类型、单元格数据等
@@ -210,7 +211,7 @@ export class Sheet extends SheetBase {
                 return this
             }
             // 第一次在这层写 v2 数据时，先带上这层已有的（可能来自原版的）其他表格，避免只剩当前这张表
-            if (!targetPiece[V2.pieceHash]) targetPiece[V2.pieceHash] = BASE.copyHashSheets(BASE.getPieceHash(targetPiece) || {});
+            if (!targetPiece[V2.pieceHash]) targetPiece[V2.pieceHash] = BASE.copyHashSheets(fillMissingSheets(BASE.getPieceHash(targetPiece) || {}, targetPiece));
             targetPiece[V2.pieceHash][this.uid] = this.hashSheet?.map(row => row.map(hash => hash));
             console.log('保存表格数据', targetPiece, this.hashSheet);
             if (!manualSave) USER.saveChat();
@@ -267,8 +268,10 @@ export class Sheet extends SheetBase {
             const rowsArray = rows.split('\n').filter(line => {
                 line = line.trim();
                 if (!line) return false;
-                const parts = line.split(',');
-                const str1 = parts?.[1] ?? ""; // 字符串1对应索引1
+                // 行文字是「行号,第一列,…」：第一列里带逗号时不能只拿逗号前的一截，按行号取格子原文
+                const rowNo = parseInt(line.split(',')[0]);
+                const firstCell = Number.isInteger(rowNo) ? this.findCellByPosition(rowNo + 1, 1) : null;
+                const str1 = String(firstCell?.data?.value ?? line.split(',')[1] ?? '').trim();
                 return chat_content.includes(str1);
             });
             rows = rowsArray.join('\n');

@@ -129,12 +129,20 @@ function cleanReply(text) {
  */
 export async function condenseField({ primary, sheetUid, rowIndex, col, label, value }) {
     try {
-        const { piece: tablePiece } = BASE.getLastSheetsPiece();
-        const { piece: currentPiece } = USER.getChatPiece();
+        const startChat = USER.getContext().chat;
+        const startChatId = USER.getContext().chatId;
+        // 每次用之前都重新取：等请求和弹窗的时候可能来了新回复、翻看了旧楼层，表格实例已经不是原来那份
+        const locate = () => {
+            const { piece: tablePiece } = BASE.getLastSheetsPiece();
+            const { piece: currentPiece } = USER.getChatPiece();
+            if (!currentPiece) return { currentPiece: null };
+            const sheets = loadSheetsFilled(tablePiece);
+            const sheet = sheets.find(s => s.uid === sheetUid);
+            const cell = sheet?.findCellByPosition(Number(rowIndex) + 1, Number(col) + 1);
+            return { currentPiece, sheets, cell };
+        };
+        let { currentPiece, sheets, cell } = locate();
         if (!currentPiece) { EDITOR.error('没有可以保存表格的 AI 消息，请先聊一轮'); return false; }
-        const sheets = loadSheetsFilled(tablePiece);
-        const sheet = sheets.find(s => s.uid === sheetUid);
-        const cell = sheet?.findCellByPosition(Number(rowIndex) + 1, Number(col) + 1);
         if (!cell) { EDITOR.error('没找到这一格，表格可能已经变了'); return false; }
         const original = String(cell.data.value ?? value ?? '');
         if (original.trim().length < 20) { EDITOR.info('这一格内容不长，不用精简'); return false; }
@@ -164,6 +172,11 @@ export async function condenseField({ primary, sheetUid, rowIndex, col, label, v
         const next = String($form.find('.v2cc-condense-new').val() ?? reply).trim();
         if (!next || next === original) return false;
 
+        // 聊天换了就放弃；没换就按最新一层重新找到这一格，内容还是发请求时的原文才写
+        if (USER.getContext().chat !== startChat || USER.getContext().chatId !== startChatId) { EDITOR.warning('已经换了聊天，精简结果没有写入'); return false; }
+        ({ currentPiece, sheets, cell } = locate());
+        if (!currentPiece || !cell) { EDITOR.error('没找到这一格，表格已经变了，精简结果没有写入'); return false; }
+        if (String(cell.data.value ?? '') !== original) { EDITOR.warning('这一格在等待期间被改过了，精简结果没有写入，请重新点一次'); return false; }
         // 直接改这一格（绕开 # 列只能追加的规则）；用 editCell 生成新格子，回退到老楼层时还是原样
         cell.newAction(Cell.CellAction.editCell, { value: next }, false);
         sheets.forEach(s => s.save(currentPiece, true));

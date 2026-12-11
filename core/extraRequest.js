@@ -12,6 +12,9 @@ import { buildExtraMessages, presetActive } from './extraPreset.js';
 
 const PANEL_ID = 'v2_request_panel';
 const WAIT_LIMIT_MS = 10 * 60 * 1000;
+// 请求发出后：这么久没收到新内容就当失败，放开队列（不流式的主 API 按总时长算）
+const IDLE_LIMIT_MS = 5 * 60 * 1000;
+const TOTAL_LIMIT_MS = 15 * 60 * 1000;
 
 let chain = Promise.resolve();
 let current = null;   // { stopped, generationId, abort, onStop }
@@ -160,7 +163,8 @@ export function stopCurrent() {
     try {
         if (current.generationId && typeof globalThis.TavernHelper?.stopGenerationById === 'function') {
             globalThis.TavernHelper.stopGenerationById(current.generationId);
-        } else if (useMainApi()) {
+        } else if (useMainApi() && current.sent) {
+            // 还在等正文生成完（请求没发出去）时不能调酒馆的停止：那样停掉的是用户正在生成的正文
             USER.getContext()?.stopGeneration?.();
         }
     } catch (_) { }
@@ -227,7 +231,8 @@ async function viaCustomApi(messages, onText) {
 async function run(system, user, title) {
     current = { stopped: false, generationId: null, abort: typeof AbortController === 'function' ? new AbortController() : null, onStop: null };
     // 按停止后立刻结束，不等模型把这段写完
-    const stopped = new Promise((_, reject) => { current.onStop = () => reject(new Error('已手动停止')); });
+    let rejectRun = () => {};
+    const stopped = new Promise((_, reject) => { rejectRun = reject; current.onStop = () => reject(new Error('已手动停止')); });
     stopped.catch(() => {});
     const started = Date.now();
     showPanel(title);
@@ -237,14 +242,26 @@ async function run(system, user, title) {
         await waitForIdle(title);
         const main = useMainApi();
         setStatus(`${main ? '主 API' : '自定义 API'}${presetActive() ? '（套用预设）' : ''} 生成中…`, 'running');
+        let lastProgress = Date.now();
+        const sentAt = Date.now();
         timer = setInterval(() => {
             if (current?.stopped) return;
+            const idle = Date.now() - lastProgress, total = Date.now() - sentAt;
+            if (idle > IDLE_LIMIT_MS && (received || total > TOTAL_LIMIT_MS) || total > TOTAL_LIMIT_MS && !received) {
+                // 接口卡住不回：中断这一个请求，按失败处理，后面排队的才能继续
+                current.timedOut = true;
+                try { current.abort?.abort(); } catch (_) { }
+                try { if (current.generationId) globalThis.TavernHelper?.stopGenerationById?.(current.generationId); } catch (_) { }
+                rejectRun(new Error(received ? '超过 5 分钟没有收到新内容，已中断' : '超过 15 分钟没有回应，已中断'));
+                return;
+            }
             const noStream = main && typeof globalThis.TavernHelper?.generateRaw !== 'function'
                 ? '（主 API 没装酒馆助手时不能流式，生成完一次性显示；想看流式可以装酒馆助手，或把「额外请求用」改成自定义 API）' : '';
             setStatus(`${main ? '主 API' : '自定义 API'} 生成中… ${((Date.now() - started) / 1000).toFixed(0)} 秒，已收到 ${received.length} 字${noStream}`, 'running');
         }, 1000);
-        const onText = (text) => { if (current?.stopped) return; received = text; setBody(text); };
+        const onText = (text) => { if (current?.stopped) return; if (text !== received) lastProgress = Date.now(); received = text; setBody(text); };
         const messages = buildExtraMessages(system, user);
+        current.sent = true;
         const request = main ? viaMainApi(messages, onText) : viaCustomApi(messages, onText);
         request.catch(() => {});
         const result = await Promise.race([request, stopped]);

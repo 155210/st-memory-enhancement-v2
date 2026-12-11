@@ -1,3 +1,4 @@
+import { loadSheetsFilled } from '../../core/sheetRepair.js';
 // absoluteRefresh.js
 import { BASE, DERIVED, EDITOR, SYSTEM, USER } from '../../core/manager.js';
 import {  convertOldTablesToNewSheets, executeTableEditActions, getTableEditTag } from "../../index.js";
@@ -231,7 +232,7 @@ export async function rebuildTableActions(force = false, silentUpdate = USER.tab
             throw new Error('findLastestTableData 未返回有效的表格数据');
         }
         // 归档表只存被压掉的原文，不拿去让 AI 整理：又长又费 token，还会被改写
-        const latestTables = BASE.hashSheetsToSheets(BASE.getPieceHash(piece)).filter(sheet => sheet.enable && !isArchiveSheet(sheet));
+        const latestTables = loadSheetsFilled(piece).filter(sheet => sheet.enable && !isArchiveSheet(sheet));
         DERIVED.any.waitingTable = latestTables;
         DERIVED.any.waitingTableIdMap = latestTables.map(table => table.uid);
 
@@ -284,12 +285,10 @@ export async function rebuildTableActions(force = false, silentUpdate = USER.tab
         }
 
         const replacePrompt = (input) => {
-            let output = input
-            output = output.replace(/\$0/g, tableJsonText);
-            output = output.replace(/\$1/g, lastChats);
-            output = output.replace(/\$2/g, tableHeadersText);
-            output = output.replace(/\$3/g, DERIVED.any.additionalPrompt ?? '');
-            return output
+            // 一次替换完：分几次替换的话，先插进来的表格和正文里的「$1」「$100」会被后一步再换一遍；
+            // 用函数返回值，免得内容里的「$&」被当成替换语法
+            const values = [tableJsonText, lastChats, tableHeadersText, DERIVED.any.additionalPrompt ?? '']
+            return String(input ?? '').replace(/\$([0-3])/g, (_, n) => values[Number(n)])
         }
 
         if (typeof parsedSystemPrompt === 'string') {
@@ -301,10 +300,7 @@ export async function rebuildTableActions(force = false, silentUpdate = USER.tab
 
 
         // 搜索userPrompt中的$0和$1字段，将$0替换成originText，将$1替换成lastChats，将$2替换成空表头
-        userPrompt = userPrompt.replace(/\$0/g, tableJsonText);
-        userPrompt = userPrompt.replace(/\$1/g, lastChats);
-        userPrompt = userPrompt.replace(/\$2/g, tableHeadersText);
-        userPrompt = userPrompt.replace(/\$3/g, DERIVED.any.additionalPrompt ?? '');
+        userPrompt = replacePrompt(userPrompt);
 
         console.log('systemPrompt:', parsedSystemPrompt);
         // console.log('userPrompt:', userPrompt);
@@ -398,6 +394,9 @@ export async function rebuildTableActions(force = false, silentUpdate = USER.tab
                 // 更新聊天记录
                 const { piece } = USER.getChatPiece()
                 if (piece) {
+                    // 等回复期间表格实例可能被换成别的楼层的样子，先按最新一层重新载入
+                    const { piece: latestTablePiece } = BASE.getLastSheetsPiece()
+                    if (latestTablePiece && BASE.getPieceHash(latestTablePiece)) loadSheetsFilled(latestTablePiece)
                     for (const index in cleanContentTable) {
                         let sheet;
                         const rawTable = cleanContentTable[index];
@@ -896,7 +895,8 @@ export async function executeIncrementalUpdateFromSummary(
     try {
         DERIVED.any.waitingPiece = referencePiece;
         const separateReadContextLayers = Number($('#separateReadContextLayers').val());
-        const contextChats = await getRecentChatHistory(USER.getContext().chat, separateReadContextLayers, true);
+        // 上文把用户写的也带上：只发 AI 的消息，填表模型看不到用户做了什么
+        const contextChats = await getRecentChatHistory(USER.getContext().chat, separateReadContextLayers, false);
         const summaryChats = chatToBeUsed;
 
         // 获取角色世界书内容
@@ -945,12 +945,9 @@ export async function executeIncrementalUpdateFromSummary(
 
         const replacePlaceholders = (text) => {
             if (typeof text !== 'string') return '';
-            text = text.replace(/(?<!\\)\$0/g, () => originTableText);
-            text = text.replace(/(?<!\\)\$1/g, () => contextChats);
-            text = text.replace(/(?<!\\)\$2/g, () => summaryChats);
-            text = text.replace(/(?<!\\)\$3/g, () => finalPrompt);
-            text = text.replace(/(?<!\\)\$4/g, () => lorebookContent);
-            return text;
+            // 一次替换完，插进来的内容不会被再扫一遍；前面带反斜杠的（\$0）原样保留
+            const values = [originTableText, contextChats, summaryChats, finalPrompt, lorebookContent];
+            return text.replace(/(\\?)\$([0-4])/g, (match, slash, n) => slash ? match : String(values[Number(n)] ?? ''));
         };
 
         // 完整处理消息数组，替换每个消息中的占位符

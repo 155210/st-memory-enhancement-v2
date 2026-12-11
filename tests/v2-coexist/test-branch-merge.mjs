@@ -139,8 +139,11 @@ restoreOriginals(again.originals);
 assert.deepEqual(dump(13, '重要物品').map(r => r[0]), ['p1']);
 finishMerge('B');
 assert.equal(context.chatMetadata[MERGE_KEY].status, 'done');
+// 选 B 时原线表格原样留着，之后还能改选 A，所以基准也留着；按 A 处理完才去掉
+assert.ok(context.chatMetadata[MERGE_KEY].basePrev);
+finishMerge('A');
 assert.equal(context.chatMetadata[MERGE_KEY].basePrev, undefined);
-console.log('✓ 取消后回到原线表格；处理完去掉标记里的临时数据');
+console.log('✓ 取消后回到原线表格；按 A 处理完去掉标记里的临时数据');
 
 // ---------- 先把原线写到第 10 层、再回头从第 4 层开分支：酒馆把原线后面的格子也一起带进了分支文件
 {

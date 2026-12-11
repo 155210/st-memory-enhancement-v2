@@ -1,5 +1,5 @@
 // tablePushToChat.js
-import { BASE, DERIVED, EDITOR, SYSTEM, USER } from '../../core/manager.js';
+import { APP, BASE, DERIVED, EDITOR, SYSTEM, USER } from '../../core/manager.js';
 import { parseSheetRender, loadValueSheetBySheetHashSheet } from "./sheetCustomRenderer.js";
 import { replaceUserTag } from "../../utils/stringUtil.js";
 
@@ -67,7 +67,7 @@ function insertCustomRender(tableRole, insertMark, cycleMark, indexForTableRole,
     }
     // console.log("穿插及嵌入最终返回文本customStyle：" + customStyle);
     const sheetContainer = document.createElement('div')    //DOM元素，作为工作表的容器
-    sheetContainer.innerHTML = replaceUserTag(customStyle) //替换掉自定义样式中的<user>标签
+    sheetContainer.innerHTML = safeHtml(replaceUserTag(customStyle)) //替换掉自定义样式中的<user>标签
     $(_viewSheetsContainer).append(sheetContainer)
 }
 
@@ -81,7 +81,7 @@ function ordinarycustomStyleRender(sheet, _viewSheetsContainer) {
     // console.log('普通表格数据:', sheet.tableSheet);
     const customStyle = parseSheetRender(sheet)             //使用 parseSheetRender 解析工作表
     const sheetContainer = document.createElement('div')    //DOM元素，作为工作表的容器
-    sheetContainer.innerHTML = replaceUserTag(customStyle) //替换掉自定义样式中的<user>标签
+    sheetContainer.innerHTML = safeHtml(replaceUserTag(customStyle)) //替换掉自定义样式中的<user>标签
     $(_viewSheetsContainer).append(sheetContainer)
 }
 
@@ -394,6 +394,12 @@ export function updateAlternateTable() {
  * 新增代码，打开自定义表格推送渲染器弹窗
  * @returns {Promise<void>}
  */
+/** 表格内容是 AI 写的，可能带 HTML：写进页面前过一遍酒馆的净化（保留 <style>，去掉脚本和事件属性） */
+function safeHtml(html) {
+    const purify = APP?.DOMPurify;
+    return typeof purify?.sanitize === 'function' ? purify.sanitize(String(html ?? ''), { ADD_TAGS: ['style'], FORCE_BODY: true }) : html;
+}
+
 export async function openTableRendererPopup() {
     const manager = await SYSTEM.getTemplate('customSheetStyle');
     const tableRendererPopup = new EDITOR.Popup(manager, EDITOR.POPUP_TYPE.TEXT, '', { large: true, wide: true, allowVerticalScrolling: true });
@@ -420,8 +426,6 @@ export async function openTableRendererPopup() {
     const $tableRendererDisplay = $dlg.find('#tableRendererDisplay');
 
     // 修改中实时渲染
-    console.log("openTableRendererPopup-elements.rendererDisplay 是否存在:", !!elements.rendererDisplay);
-    console.log("jQuery 对象长度:", elements.rendererDisplay?.length || 0);
     const renderHTML = () => {
         $tableRendererDisplay.html(sheetElements);
     };

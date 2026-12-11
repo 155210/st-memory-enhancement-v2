@@ -1,3 +1,4 @@
+import { loadSheetsFilled } from '../../core/sheetRepair.js';
 // standaloneAPI.js
 import {BASE, DERIVED, EDITOR, SYSTEM, USER} from '../../core/manager.js';
 import LLMApiService from "../../services/llmApi.js";
@@ -73,7 +74,9 @@ export function processApiKey(rawKey, deviceId) {
 export async function getDecryptedApiKey() { // Export this function
     try {
         const encrypted = USER.IMPORTANT_USER_PRIVACY_DATA.custom_api_key;
-        const deviceId = localStorage.getItem('st_device_id');
+        // Key 是用保存时那台设备的编号加密的。编号跟着 Key 一起存了的话用它解，
+        // 这样手机和电脑共用一个酒馆时，另一台设备也解得开；老数据没存编号，仍用本机的
+        const deviceId = USER.IMPORTANT_USER_PRIVACY_DATA.custom_api_key_device || localStorage.getItem('st_device_id');
         if (!encrypted || !deviceId) return null;
 
         return await decryptXor(encrypted, deviceId);
@@ -139,6 +142,8 @@ export async function handleMainAPIRequest(systemPrompt, userPrompt, isSilent = 
         createLoadingToast(true, isSilent).then((r) => {
             if (loadingToast) loadingToast.close();
             suspended = r; // Assign to the outer suspended variable
+            // 点了「中止执行」：让酒馆真的停下这次生成，不要等它跑完再丢结果
+            if (r === true) { try { USER.getContext()?.stopGeneration?.(); } catch (_) { } }
         });
 
         let startTime = Date.now();
@@ -160,7 +165,7 @@ export async function handleMainAPIRequest(systemPrompt, userPrompt, isSilent = 
                 ordered_prompts: messages, // Pass the array directly
                 should_stream: true,      // Re-enable streaming
             });
-            loadingToast.close();
+            loadingToast?.close();
             return suspended ? 'suspended' : response;
         }
 
@@ -170,7 +175,7 @@ export async function handleMainAPIRequest(systemPrompt, userPrompt, isSilent = 
                 systemPrompt: '',
                 trimNames: false, // 不要修剪命名，避免误删表格操作指令
             });
-            loadingToast.close();
+            loadingToast?.close();
             return suspended ? 'suspended' : response;
         }
 
@@ -185,6 +190,8 @@ export async function handleMainAPIRequest(systemPrompt, userPrompt, isSilent = 
         createLoadingToast(true, isSilent).then((r) => {
             if (loadingToast) loadingToast.close();
             suspended = r; // Assign to the outer suspended variable
+            // 点了「中止执行」：让酒馆真的停下这次生成，不要等它跑完再丢结果
+            if (r === true) { try { USER.getContext()?.stopGeneration?.(); } catch (_) { } }
         });
 
         let startTime = Date.now();
@@ -203,7 +210,7 @@ export async function handleMainAPIRequest(systemPrompt, userPrompt, isSilent = 
             systemPrompt: finalSystemPrompt,
             trimNames: false,
         });
-        loadingToast.close();
+        loadingToast?.close();
         return suspended ? 'suspended' : response;
         // --- End: Original logic ---
     }
@@ -681,7 +688,7 @@ export function ext_getAllTables() {
     }
 
     // 2. 基于最新的 hash_sheets 创建/更新 Sheet 实例
-    const tables = BASE.hashSheetsToSheets(BASE.getPieceHash(piece));
+    const tables = loadSheetsFilled(piece);
     if (!tables || tables.length === 0) {
         return [];
     }
@@ -720,7 +727,7 @@ export function ext_exportAllTablesAsJson() {
         return {};
     }
 
-    const tables = BASE.hashSheetsToSheets(BASE.getPieceHash(piece));
+    const tables = loadSheetsFilled(piece);
     if (!tables || tables.length === 0) {
         return {};
     }

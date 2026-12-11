@@ -38,7 +38,14 @@ export class SheetBase {
 
         // 以下为持久化数据
         this.cellHistory = [];                  // cellHistory 持久保持，只增不减
-        this.hashSheet = [];                    // 每回合的 hashSheet 结构，用于渲染出表格
+        // hashSheet 整个换掉时（换楼层读表、重建、找回归档）位置缓存必须作废，否则按旧位置找格子会写到别的行
+        let hashSheetValue = [];
+        Object.defineProperty(this, 'hashSheet', {
+            enumerable: true,
+            configurable: true,
+            get: () => hashSheetValue,
+            set: (value) => { hashSheetValue = value; this._cellPositionCacheDirty = true; },
+        });
 
         this.config = {
             // 以下为其他的属性
@@ -161,6 +168,8 @@ export class SheetBase {
 
     loadJson(json) {
         Object.assign(this, JSON.parse(JSON.stringify(json)));
+        // 保存时普通格子不存类型：读回来补上，不然按内容重建表格时认不出旧格子，每个正文格子都新建一份
+        this.cellHistory.forEach(c => { if (c && !c.type) c.type = Cell.CellType.cell; });
         if(this.cellHistory.length > 0) this.loadCells()
         if(this.content) this.rebuildHashSheetByValueSheet(this.content)
         if(this.sourceData) this.source.data = this.sourceData

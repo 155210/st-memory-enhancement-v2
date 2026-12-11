@@ -209,7 +209,13 @@ export async function runSummaryPipeline(piece, floor, { sourcePiece = piece, co
     running = true;
     const log = [];
     let source = sourcePiece;
+    // 结果存到哪一层：一般就是 piece；总结请求比下一轮回复还慢时，下一层已经落了表，
+    // 再写回 piece 的话最新一层看不到这条总结，下一轮会重写一遍。这时改写到最新有表格的那层
+    let target = piece;
     const load = () => {
+        const all = USER.getContext().chat || [];
+        const { piece: newest } = BASE.getLastSheetsPiece();
+        if (newest && BASE.getPieceHash(newest) && all.indexOf(newest) > all.indexOf(target)) { target = newest; source = newest; }
         const sheets = loadSheetsFilled(source);
         return {
             sheets,
@@ -223,15 +229,15 @@ export async function runSummaryPipeline(piece, floor, { sourcePiece = piece, co
     const commit = (sheets) => {
         if (!undo) {
             undo = {
-                floor,
+                floor: Math.max(floor, (USER.getContext().chat || []).indexOf(target)),
                 at: new Date().toISOString(),
-                own: piece[V2.pieceHash] ? copyHash(piece[V2.pieceHash]) : null,
+                own: target[V2.pieceHash] ? copyHash(target[V2.pieceHash]) : null,
                 before: copyHash(BASE.getPieceHash(source) || {}),
                 summaryFloors: [...(USER.getContext().chatMetadata?.[V2.summaryState]?.summaryFloors || [])],
             };
         }
-        sheets.forEach(sheet => sheet.save(piece, true));
-        source = piece;
+        sheets.forEach(sheet => sheet.save(target, true));
+        source = target;
     };
     const rowsText = (rows) => rows.map((row, i) => `${i + 1}. ${row.values.filter(Boolean).join(' / ')}`).join('\n');
     const eventText = (events) => rowsText(readRows(events));
@@ -245,7 +251,15 @@ export async function runSummaryPipeline(piece, floor, { sourcePiece = piece, co
     const stillHere = () => (USER.getContext().chat || [])[floor] === piece;
     try {
         let t = load();
-        if (!t.events || !t.summary) return [];
+        if (!t.events || !t.summary) {
+            // 表名对不上时什么都不做，事件表会一直涨：每个聊天提示一次
+            const key = `summaryMissing:${USER.getContext().chatId ?? ''}`;
+            if (!DERIVED.any[key]) {
+                DERIVED.any[key] = true;
+                EDITOR.warning(`记忆插件 v2：没找到「${config.eventTable}」或「${config.summaryTable}」表，自动大总结不会运行。请在设置里把表名改成这个聊天里实际的表名`, '', 8000);
+            }
+            return [];
+        }
         const meta = USER.getContext().chatMetadata;
         const state = meta[V2.summaryState] ||= { summaryFloors: [], cache: {} };
         state.summaryFloors ||= [];
@@ -263,7 +277,8 @@ export async function runSummaryPipeline(piece, floor, { sourcePiece = piece, co
             if (!content) throw new Error('大总结为空');
             if (!stillHere()) return log;
             t = load();
-            if (eventText(t.events) === whole) {
+            // 等待期间后面可能又记了新事件：只要要写进总结的那几条还原样排在最前面就照写
+            if (rowsText(readRows(t.events).slice(0, picked.length)) === text) {
                 const names = collectNames(t.sheets);
                 const range = `${rangeStart(state, floor)}-${floor}`;
                 appendRow(t.summary, summaryData(t.summary, { content, level: LEVELS[0], range, roles: findRolesInText(text, names).join('|') }));
@@ -314,7 +329,7 @@ export async function runSummaryPipeline(piece, floor, { sourcePiece = piece, co
 
         if (undo) {
             const meta = USER.getContext().chatMetadata;
-            undo.after = copyHash(piece[V2.pieceHash] || {});
+            undo.after = copyHash(target[V2.pieceHash] || {});
             undo.log = log.slice();
             meta[V2.summaryUndo] = [...(meta[V2.summaryUndo] || []), undo].slice(-3);   // 最多留 3 次，免得聊天文件变大
         }
@@ -360,12 +375,26 @@ export async function undoLastSummary() {
         mode = '整层恢复';
     } else {
         if (!latest || !BASE.getPieceHash(latest)) return { ok: false, message: '找不到最新的表格' };
-        const sheets = BASE.hashSheetsToSheets(BASE.getPieceHash(latest));
+        const sheets = loadSheetsFilled(latest);
         const uidOf = (name) => findSheet(sheets, name)?.uid;
         const target = latest[V2.pieceHash] ||= copyHash(BASE.getPieceHash(latest));
+        // 只撤这一次写的：这次加进去的行删掉，这次拿走的行放回原处。之后手动融合、手动改过的行不动
+        const key = (row) => row.join('|');
         for (const name of [config.summaryTable, config.archiveTable]) {
             const uid = uidOf(name);
-            if (uid && entry.before[uid]) target[uid] = entry.before[uid].map(row => [...row]);
+            if (!uid || !entry.before[uid] || !target[uid]) continue;
+            const before = entry.before[uid].slice(1), after = (entry.after?.[uid] || entry.before[uid]).slice(1);
+            const beforeKeys = new Set(before.map(key)), afterKeys = new Set(after.map(key));
+            const added = new Set(after.filter(row => !beforeKeys.has(key(row))).map(key));
+            const removed = before.filter(row => !afterKeys.has(key(row))).map(row => [...row]);
+            const body = target[uid].slice(1);
+            const have = new Set(body.map(key));
+            const back = removed.filter(row => !have.has(key(row)));
+            let at = body.findIndex(row => added.has(key(row)));
+            if (at === -1) at = name === config.summaryTable ? 0 : body.length;
+            const rest = body.filter(row => !added.has(key(row)));
+            at = Math.min(at, rest.length);
+            target[uid] = [target[uid][0], ...rest.slice(0, at), ...back, ...rest.slice(at)];
         }
         const eventUid = uidOf(config.eventTable);
         if (eventUid && entry.before[eventUid] && target[eventUid]) {
@@ -374,7 +403,7 @@ export async function undoLastSummary() {
             const added = target[eventUid].slice(1).filter(row => !kept.has(row.join('|')));
             target[eventUid] = [target[eventUid][0], ...entry.before[eventUid].slice(1), ...added];
         }
-        mode = `在最新一层恢复大总结和归档，事件放回事件历史`;
+        mode = `在最新一层去掉这次写的总结和归档，事件放回事件历史`;
     }
     const state = meta[V2.summaryState] ||= { summaryFloors: [], cache: {} };
     state.summaryFloors = entry.summaryFloors;
@@ -401,12 +430,62 @@ export async function runSummaryAfterFill(piece) {
     try {
         // 这层 AI 没填表时，从最近有表格的那层读
         const sourcePiece = BASE.getPieceHash(piece) ? piece : BASE.getLastSheetsPiece().piece;
+        // 连续失败 3 次后先停 10 层：模型一直续写剧情或接口一直报错时，不要每条回复都白花一次请求
+        const state = USER.getContext().chatMetadata?.[V2.summaryState];
+        if (state?.pauseUntil > floor) return [];
         const log = await runSummaryPipeline(piece, floor, { sourcePiece });
+        if (state) { state.failStreak = 0; delete state.pauseUntil; }
         rememberSummaryLog(log);
         return log;
     } catch (error) {
-        EDITOR.error('记忆插件 v2：自动大总结失败，下一轮会再试', error.message, error);
+        const meta = USER.getContext().chatMetadata || {};
+        const state = meta[V2.summaryState] ||= { summaryFloors: [], cache: {} };
+        state.failStreak = (state.failStreak || 0) + 1;
+        if (state.failStreak >= 3) {
+            state.failStreak = 0;
+            // 先停住（没人处理弹窗时最多停 10 层），然后弹窗让用户决定，免得一条提示闪过去就错过了
+            state.pauseUntil = floor + 10;
+            askAfterSummaryFailures(piece, floor, error);
+        } else {
+            EDITOR.error('记忆插件 v2：自动大总结失败，下一轮会再试', error.message, error);
+        }
         return [];
+    }
+}
+
+let failurePopupOpen = false;
+/** 自动大总结连续失败 3 次：弹窗说明原因，让用户选马上重试、先停 10 层，还是关掉自动大总结 */
+async function askAfterSummaryFailures(piece, floor, error) {
+    if (failurePopupOpen) return;
+    failurePopupOpen = true;
+    try {
+        const reason = String(error?.message || error || '未知原因').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+        const html = `<div style="text-align:left"><h3>自动大总结连续失败 3 次</h3>
+            <p>最后一次的原因：${reason}</p>
+            <p>事件历史会一直攒着，不会丢，但不写成大总结的话表格会越来越长。请先检查额外请求用的 API 和预设，再选一个：</p>
+            <ul><li><b>马上重试</b>：现在再发一次请求。</li><li><b>先停 10 层</b>：到第 ${floor + 10} 层再自动试，失败了还会再问。</li><li><b>关掉自动大总结</b>：不再自动写，之后可以在设置里重新打开。</li></ul></div>`;
+        const answer = await EDITOR.callGenericPopup(html, EDITOR.POPUP_TYPE.CONFIRM, '', {
+            okButton: '马上重试', cancelButton: '先停 10 层',
+            customButtons: [{ text: '关掉自动大总结', result: 2 }],
+        });
+        const chat = USER.getContext().chat || [];
+        const state = USER.getContext().chatMetadata?.[V2.summaryState];
+        if (answer === 2) {
+            USER.tableBaseSetting.v2_summary_enabled = false;
+            try { globalThis.$?.('#table_v2_summary_switch')?.prop?.('checked', false); globalThis.$?.('#table_v2_summary_options')?.toggle?.(false); } catch (_) { }
+            EDITOR.warning('已关掉自动大总结，可以在设置里的「大总结交给程序管」重新打开', '', 6000);
+        } else if (answer === true || answer === 1) {
+            // 换了聊天就不在别的聊天里重试
+            if (chat[floor] !== piece) return;
+            if (state) delete state.pauseUntil;
+            const log = await runSummaryAfterFill(piece);
+            if (log.length) EDITOR.success(`大总结重试成功：${log.join('；')}`);
+        }
+        if (chat[floor] === piece) await USER.saveChat();
+    } catch (popupError) {
+        console.warn('[记忆增强 v2] 大总结失败弹窗出错', popupError);
+    } finally {
+        failurePopupOpen = false;
     }
 }
 
@@ -435,7 +514,7 @@ export async function migrateOldSummaries(dryRun = false) {
     const { piece: sourcePiece } = BASE.getLastSheetsPiece();
     const result = { filled: 0, total: 0, missing: [], log: [] };
     if (!piece || !sourcePiece) { result.missing.push('聊天记录'); return result; }
-    const sheets = BASE.hashSheetsToSheets(BASE.getPieceHash(sourcePiece));
+    const sheets = loadSheetsFilled(sourcePiece);
     const summary = findSheet(sheets, config.summaryTable);
     if (!summary) { result.missing.push(`表「${config.summaryTable}」`); return result; }
     for (const name of [COL.level, COL.range, COL.roles]) if (columnIndex(summary, name) === -1) result.missing.push(`「${config.summaryTable}」的「${name}」列`);
@@ -470,6 +549,9 @@ async function cachedAsk(state, system, prompt, title) {
     const key = hashText(system + '\n' + prompt);
     if (state.cache[key]) return state.cache[key];
     const result = await summaryHooks.ask(system, prompt, title);
+    // 有开头没结尾：输出被截断了，残缺的文本不能当完整总结存
+    const plainResult = String(result ?? '').replace(/<think(ing)?>[\s\S]*?<\/think(ing)?>/gi, '');
+    if (/<summary>/.test(plainResult) && !/<\/summary>/.test(plainResult)) throw new Error('总结没写完就断了（有 <summary> 开头，没有结尾），没有写进表格，下一轮会再试');
     if (looksLikeStory(result)) throw new Error('回复没有 <summary> 标签、又很长，像是在续写剧情，没有写进表格（检查额外请求用的预设，或换个模型再试）');
     state.cache = Object.fromEntries(Object.entries(state.cache).slice(-19));   // 只留最近 20 条
     state.cache[key] = result;

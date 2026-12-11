@@ -1,6 +1,8 @@
 import {BASE, DERIVED, EDITOR, SYSTEM, USER} from '../../core/manager.js';
 import { Cell } from '../../core/table/cell.js';
 
+const escapeText = (text) => String(text ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+
 const histories = `
 <style>
 .cell-history {
@@ -115,9 +117,9 @@ async function reloadCellHistory(cell, historyCell, container) {
     <div class="cell-history">
         <h3>确认回溯单元格历史记录</h3>
         <div class="cell-history-confirm">
-            <textarea class="cell-history-confirm-last" readonly>${currentValue}</textarea>
+            <textarea class="cell-history-confirm-last" readonly>${escapeText(currentValue)}</textarea>
             <span>修改为:</span>
-            <textarea class="cell-history-confirm-value" rows="8">${targetValue}</textarea>
+            <textarea class="cell-history-confirm-value" rows="8">${escapeText(targetValue)}</textarea>
         </div>
     </div>
     `, EDITOR.POPUP_TYPE.CONFIRM, '', { wide: true, allowVerticalScrolling: false, okButton: "继续", cancelButton: "取消" });

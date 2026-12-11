@@ -45,6 +45,15 @@ export function computeTiers(sheets) {
         const last = rows[rows.length - 1];
         if (!last) continue;
         findRolesInText(String(last.values[col] || ''), names, 100).forEach(n => present.add(n));
+        // 只有一个字的名字不参与正文搜索（太容易误中），但「此地角色」里单独列出来的算在场
+        const listed = new Set(String(last.values[col] || '').split(/[|｜/／、,，;；\s]+/).map(clean).filter(n => n.length === 1));
+        if (listed.size) for (const s of sheets) {
+            if (!isNameKeyedSheet(s)) continue;
+            for (const row of readRows(s)) {
+                const { primary } = parseNameCell(row.values[0]);
+                if (primary.length === 1 && listed.has(primary)) present.add(primary);
+            }
+        }
     }
     const main = new Set(findRolesInText(recentText(config.mainDepth), names, config.mainCount));
     const region = sameRegionNames(sheets);
@@ -94,7 +103,9 @@ const shorten = (value, max) => {
     // 追加列（用；分隔）只留最近一段
     const parts = text.split('；');
     const tail = parts[parts.length - 1];
-    return tail.length <= max ? `…${tail}` : `${text.slice(0, max)}…`;
+    if (tail.length <= max) return `…${tail}`;
+    // 追加列最后一段也太长时，留这一段的结尾（最新的内容），不要退回去显示整格最旧的开头
+    return parts.length > 1 ? `…${tail.slice(-max)}` : `${text.slice(0, max)}…`;
 };
 
 /**

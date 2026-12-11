@@ -3,7 +3,7 @@
  * @description 只读数据画界面；改数据走原来的 Cell 动作（editCellData / newAction），不另开写入路径
  */
 import { summaryConfig } from '../../core/summaryManager.js';
-import { columnMode, isNameKeyedSheet, parseNameCell, stripColumnMark } from '../../core/rowIdentity.js';
+import { columnMode, isNameKeyedSheet, parseNameCell, splitSlashItems, stripColumnMark } from '../../core/rowIdentity.js';
 import { isPairSheet } from '../../core/sendTiers.js';
 import { getAvatar } from '../../core/characterStatus.js';
 import { esc } from './bottomSheet.js';
@@ -18,14 +18,13 @@ const PAGE = 30;
 
 // 段之间「；」或换行，段内「/」（6/1 这种日期不拆）——和 # 列追加时的写法一致
 const SEGMENT_SPLIT = /[；;\n]+/;
-const ITEM_SPLIT = /(?<!\d)[/／]|[/／](?!\d)/;
 
 /** 把一格内容拆成条目，顺序和原文一致（最后一条是最新写进去的） */
 export function splitEntries(value, append = false) {
     const text = clean(value);
     if (!text) return [];
     let parts = text.split(SEGMENT_SPLIT).map(clean).filter(Boolean);
-    if (append) parts = parts.flatMap(seg => seg.split(ITEM_SPLIT)).map(clean).filter(Boolean);
+    if (append) parts = parts.flatMap(seg => splitSlashItems(seg)).map(clean).filter(Boolean);
     return parts;
 }
 
