@@ -443,12 +443,49 @@ export async function runSummaryAfterFill(piece) {
         state.failStreak = (state.failStreak || 0) + 1;
         if (state.failStreak >= 3) {
             state.failStreak = 0;
+            // 先停住（没人处理弹窗时最多停 10 层），然后弹窗让用户决定，免得一条提示闪过去就错过了
             state.pauseUntil = floor + 10;
-            EDITOR.error(`记忆插件 v2：自动大总结连续失败 3 次，先停 10 层（到第 ${state.pauseUntil} 层再试）。请检查额外请求用的 API 和预设`, error.message, error);
+            askAfterSummaryFailures(piece, floor, error);
         } else {
             EDITOR.error('记忆插件 v2：自动大总结失败，下一轮会再试', error.message, error);
         }
         return [];
+    }
+}
+
+let failurePopupOpen = false;
+/** 自动大总结连续失败 3 次：弹窗说明原因，让用户选马上重试、先停 10 层，还是关掉自动大总结 */
+async function askAfterSummaryFailures(piece, floor, error) {
+    if (failurePopupOpen) return;
+    failurePopupOpen = true;
+    try {
+        const reason = String(error?.message || error || '未知原因').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+        const html = `<div style="text-align:left"><h3>自动大总结连续失败 3 次</h3>
+            <p>最后一次的原因：${reason}</p>
+            <p>事件历史会一直攒着，不会丢，但不写成大总结的话表格会越来越长。请先检查额外请求用的 API 和预设，再选一个：</p>
+            <ul><li><b>马上重试</b>：现在再发一次请求。</li><li><b>先停 10 层</b>：到第 ${floor + 10} 层再自动试，失败了还会再问。</li><li><b>关掉自动大总结</b>：不再自动写，之后可以在设置里重新打开。</li></ul></div>`;
+        const answer = await EDITOR.callGenericPopup(html, EDITOR.POPUP_TYPE.CONFIRM, '', {
+            okButton: '马上重试', cancelButton: '先停 10 层',
+            customButtons: [{ text: '关掉自动大总结', result: 2 }],
+        });
+        const chat = USER.getContext().chat || [];
+        const state = USER.getContext().chatMetadata?.[V2.summaryState];
+        if (answer === 2) {
+            USER.tableBaseSetting.v2_summary_enabled = false;
+            try { globalThis.$?.('#table_v2_summary_switch')?.prop?.('checked', false); globalThis.$?.('#table_v2_summary_options')?.toggle?.(false); } catch (_) { }
+            EDITOR.warning('已关掉自动大总结，可以在设置里的「大总结交给程序管」重新打开', '', 6000);
+        } else if (answer === true || answer === 1) {
+            // 换了聊天就不在别的聊天里重试
+            if (chat[floor] !== piece) return;
+            if (state) delete state.pauseUntil;
+            const log = await runSummaryAfterFill(piece);
+            if (log.length) EDITOR.success(`大总结重试成功：${log.join('；')}`);
+        }
+        if (chat[floor] === piece) await USER.saveChat();
+    } catch (popupError) {
+        console.warn('[记忆增强 v2] 大总结失败弹窗出错', popupError);
+    } finally {
+        failurePopupOpen = false;
     }
 }
 
