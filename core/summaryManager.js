@@ -360,7 +360,7 @@ export async function undoLastSummary() {
         mode = '整层恢复';
     } else {
         if (!latest || !BASE.getPieceHash(latest)) return { ok: false, message: '找不到最新的表格' };
-        const sheets = BASE.hashSheetsToSheets(BASE.getPieceHash(latest));
+        const sheets = loadSheetsFilled(latest);
         const uidOf = (name) => findSheet(sheets, name)?.uid;
         const target = latest[V2.pieceHash] ||= copyHash(BASE.getPieceHash(latest));
         for (const name of [config.summaryTable, config.archiveTable]) {
@@ -435,7 +435,7 @@ export async function migrateOldSummaries(dryRun = false) {
     const { piece: sourcePiece } = BASE.getLastSheetsPiece();
     const result = { filled: 0, total: 0, missing: [], log: [] };
     if (!piece || !sourcePiece) { result.missing.push('聊天记录'); return result; }
-    const sheets = BASE.hashSheetsToSheets(BASE.getPieceHash(sourcePiece));
+    const sheets = loadSheetsFilled(sourcePiece);
     const summary = findSheet(sheets, config.summaryTable);
     if (!summary) { result.missing.push(`表「${config.summaryTable}」`); return result; }
     for (const name of [COL.level, COL.range, COL.roles]) if (columnIndex(summary, name) === -1) result.missing.push(`「${config.summaryTable}」的「${name}」列`);

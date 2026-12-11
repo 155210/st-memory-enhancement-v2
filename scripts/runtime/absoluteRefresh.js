@@ -1,3 +1,4 @@
+import { loadSheetsFilled } from '../../core/sheetRepair.js';
 // absoluteRefresh.js
 import { BASE, DERIVED, EDITOR, SYSTEM, USER } from '../../core/manager.js';
 import {  convertOldTablesToNewSheets, executeTableEditActions, getTableEditTag } from "../../index.js";
@@ -231,7 +232,7 @@ export async function rebuildTableActions(force = false, silentUpdate = USER.tab
             throw new Error('findLastestTableData 未返回有效的表格数据');
         }
         // 归档表只存被压掉的原文，不拿去让 AI 整理：又长又费 token，还会被改写
-        const latestTables = BASE.hashSheetsToSheets(BASE.getPieceHash(piece)).filter(sheet => sheet.enable && !isArchiveSheet(sheet));
+        const latestTables = loadSheetsFilled(piece).filter(sheet => sheet.enable && !isArchiveSheet(sheet));
         DERIVED.any.waitingTable = latestTables;
         DERIVED.any.waitingTableIdMap = latestTables.map(table => table.uid);
 

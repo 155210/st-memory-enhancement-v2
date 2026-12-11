@@ -1,4 +1,5 @@
 import { BASE, USER } from './manager.js';
+import { V2 } from './v2keys.js';
 import { loadSheetsFilled } from './sheetRepair.js';
 import { isArchiveSheet, runSummaryPipeline, summaryHooks } from './summaryManager.js';
 import { replaceUserTag } from '../utils/stringUtil.js';
@@ -103,6 +104,17 @@ export async function runBackfill(plan, applyEdits, { onProgress = () => {}, sho
         await USER.saveChat();
         result.done++;
         onProgress({ ...result, total: plan.batches.length, batch });
+    }
+    // 回填写到的最后一层后面，如果还有只存了空表的楼层（回填前留下的），读表时会先读到那份空表，
+    // 回填好的内容就像丢了一样，下一条回复还会从空表接着写。空快照里没有数据，删掉它，让后面的楼层往前读到回填的结果
+    const last = result.done ? chat.indexOf(source) : -1;
+    if (last >= 0) {
+        let dropped = 0;
+        for (let i = last + 1; i < chat.length; i++) {
+            const m = chat[i];
+            if (m && !m.is_user && m[V2.pieceHash] && !snapshotHasRows(m)) { delete m[V2.pieceHash]; dropped++; }
+        }
+        if (dropped) await USER.saveChat();
     }
     return result;
 }

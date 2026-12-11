@@ -1,3 +1,4 @@
+import { fillMissingSheets } from './sheetRepair.js';
 import { V2, ORIGINAL, EXTENSION_FOLDER } from './v2keys.js';
 import { TTable } from "./tTableManager.js";
 import applicationFunctionManager from "../services/appFuncManager.js";
@@ -324,7 +325,7 @@ export const BASE = {
     getLastestSheets(){
         const { piece, deep } = BASE.getLastSheetsPiece();
         if (!piece || !BASE.getPieceHash(piece)) return
-        return BASE.hashSheetsToSheets(BASE.getPieceHash(piece));
+        return BASE.hashSheetsToSheets(fillMissingSheets(BASE.getPieceHash(piece), piece));
     },
     initHashSheet(force = false) {
         if (force || (BASE.sheetsData.context.length === 0)) {

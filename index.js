@@ -9,7 +9,7 @@ import { attachGraphInteraction, buildGraph, layoutGraph, renderGraphSvg } from 
 import { applyTheme } from './core/themes.js';
 import { buildLocationTree } from './core/locationTree.js';
 import { cleanFinishedTasks } from './core/taskCleanup.js';
-import { completePieceHash, fillMissingSheets, repairArchive } from './core/sheetRepair.js';
+import { completePieceHash, fillMissingSheets, repairArchive, loadSheetsFilled } from './core/sheetRepair.js';
 import { attachMapZoom, drawAiMap, mapMode, mapPanelHtml, maybeDrawOnNewPlace, presentNames } from './core/worldMap.js';
 import { applyConditionalBlocks, dueReminderText, lastInjection, recordInjection } from './core/promptExtras.js';
 import { annotateRelativeDates, buildRecallBlock, currentStoryDate, isArchiveSheet, migrateOldSummaries, runSummaryAfterFill, shouldIgnoreAiEdit, summaryConfig, summaryUndoList, undoLastSummary } from './core/summaryManager.js';
@@ -463,7 +463,8 @@ export function parseTableEditTag(piece, mesIndex = -1, ignoreCheck = false) {
     const { piece: prePiece } = mesIndex === -1 ? BASE.getLastSheetsPiece(1) : BASE.getLastSheetsPiece(mesIndex - 1, 1000, false)
     // 序号和发给 AI 的一致：归档表不发，也不算序号（这样它排在哪里都不影响别的表）
     // 模板页里取消了「发送到上下文」的表也不发、不占序号，这里要和发送时一样跳过，不然 AI 写的序号会对到别的表上
-    const sheets = BASE.hashSheetsToSheets(BASE.getPieceHash(prePiece)).filter(sheet => sheet.enable && sheet.sendToContext !== false && !isArchiveSheet(sheet))
+    // 上一层快照里缺的表（以前只存了一部分）从更早的楼层补，不然会被当成空表，存下来就丢了
+    const sheets = BASE.hashSheetsToSheets(fillMissingSheets(BASE.getPieceHash(prePiece), prePiece)).filter(sheet => sheet.enable && sheet.sendToContext !== false && !isArchiveSheet(sheet))
     console.log("执行指令时的信息", sheets)
     // 最新一层：程序管大总结时，不执行 AI 对大总结的增删和对事件历史的删除；重建老楼层照旧执行
     const live = mesIndex === -1
@@ -1292,7 +1293,7 @@ jQuery(async () => {
         const { piece: tablePiece } = BASE.getLastSheetsPiece()
         const { piece: currentPiece } = USER.getChatPiece()
         if (!currentPiece) return EDITOR.error('没有可以保存表格的 AI 消息，请先聊一轮')
-        const sheets = BASE.hashSheetsToSheets(BASE.getPieceHash(tablePiece)).filter(sheet => sheet.enable)
+        const sheets = loadSheetsFilled(tablePiece).filter(sheet => sheet.enable)
         const preview = mergeDuplicateRows(sheets, true)
         const dupCells = dedupeAppendColumns(sheets, true)
         if (!preview.length && !dupCells.length) return EDITOR.success('角色类表里没有同名的重复行，# 列也没有重复的内容')
@@ -1314,7 +1315,7 @@ jQuery(async () => {
         const { piece: tablePiece } = BASE.getLastSheetsPiece()
         const { piece: currentPiece } = USER.getChatPiece()
         if (!currentPiece) return EDITOR.error('没有可以保存表格的 AI 消息，请先聊一轮')
-        const chatSheets = BASE.hashSheetsToSheets(BASE.getPieceHash(tablePiece))
+        const chatSheets = loadSheetsFilled(tablePiece)
         const preview = syncChatSheetsWithTemplates(chatSheets, BASE.templates, true)
         const lines = [
             ...preview.updated.map(x => `更新规则或表头：${x}`),
@@ -1425,7 +1426,7 @@ jQuery(async () => {
                 if (USER.getContext().chat !== chat) return
                 if (!sure) {
                     restoreOriginals(originals)
-                    BASE.hashSheetsToSheets(BASE.getPieceHash(BASE.getLastSheetsPiece().piece))
+                    loadSheetsFilled(BASE.getLastSheetsPiece().piece)
                     await updateSheetsView()
                     return EDITOR.info('已放回原线的表格，没有存；想再处理时点设置里的「处理剧情接回」')
                 }
@@ -1581,7 +1582,7 @@ jQuery(async () => {
     // P12：角色关系图
     $(document).on('click', '#table_v2_relation_graph_button', async function () {
         const { piece } = BASE.getLastSheetsPiece()
-        const sheets = piece ? BASE.hashSheetsToSheets(BASE.getPieceHash(piece)) : []
+        const sheets = piece ? loadSheetsFilled(piece) : []
         const graph = buildGraph(sheets, 30)
         if (graph.nodes.length <= 1) return EDITOR.error('角色表里还没有角色')
         // 画布按屏幕大小来：手机竖屏就画成竖的，1 个单位约等于 1 像素，字不会被缩得太小
@@ -1613,7 +1614,7 @@ jQuery(async () => {
         const mode = mapMode()
         if (mode === 'off') return EDITOR.error('地图已关闭，在设置的「地图」里选一种画法')
         const { piece } = BASE.getLastSheetsPiece()
-        const sheets = piece ? BASE.hashSheetsToSheets(BASE.getPieceHash(piece)) : []
+        const sheets = piece ? loadSheetsFilled(piece) : []
         const tree = buildLocationTree(USER.getContext().chat || [], sheets)
         const id = `v2_map_${Date.now()}`
         const touch = window.matchMedia?.('(pointer: coarse)')?.matches

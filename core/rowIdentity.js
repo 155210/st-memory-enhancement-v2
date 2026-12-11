@@ -136,11 +136,21 @@ export function findRowByName(sheet, name, { allowAlias = true } = {}) {
  * @param {boolean} keepOnEmpty 新值为空时是否保留原值
  */
 export function resolveCellWrite(header, oldValue, newValue, isNameColumn = false, keepOnEmpty = true) {
-    const next = clean(newValue);
+    let next = clean(newValue);
     const prev = clean(oldValue);
     if (!next) return keepOnEmpty || !prev ? undefined : '';   // 角色类表空值不覆盖；其他表照原版允许清空
-    // 分档发送时长格子被截成「前半段…」或「…最后一段」，AI 原样抄回来时不覆盖原文
-    if (prev && next.includes('…') && next.split('…').every(part => !part || prev.includes(part))) return undefined;
+    // 分档发送时长格子被截成「前半段…」或「…最后一段」，AI 会把截短的那段抄回来，后面再接新内容。
+    // 抄回来的部分原文里本来就有：丢掉它，只把真正新写的接在原文后面，原文一个字不动
+    let echoed = false;
+    if (prev && next.includes('…')) {
+        const parts = next.split(/[…；;]/).map(part => clean(part).replace(/^[，,、\s]+|[，,、\s]+$/g, '')).filter(Boolean);
+        if (parts.some(part => prev.includes(part))) {
+            const fresh = parts.filter(part => !prev.includes(part)).join('；');
+            if (!fresh) return undefined;
+            next = fresh;
+            echoed = true;
+        }
+    }
     if (isNameColumn) {
         const merged = mergeNameCells(prev, next);
         return merged === prev ? undefined : merged;
@@ -158,6 +168,7 @@ export function resolveCellWrite(header, oldValue, newValue, isNameColumn = fals
             return `${base}；${fresh}`;
         }
         default:
+            if (echoed) return `${prev}；${next}`;
             return next === prev ? undefined : next;
     }
 }

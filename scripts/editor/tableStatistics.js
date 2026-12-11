@@ -1,3 +1,4 @@
+import { loadSheetsFilled } from '../../core/sheetRepair.js';
 import {BASE, DERIVED, EDITOR, SYSTEM, USER} from '../../core/manager.js';
 import { Cell } from '../../core/table/cell.js';
 import {estimateTokenCount} from "../settings/standaloneAPI.js";
@@ -42,7 +43,7 @@ async function updataTableStatisticsData(container) {
     const { piece, deep } = BASE.getLastSheetsPiece();
     const sheetsData = BASE.sheetsData.context;
     if (!piece || !BASE.getPieceHash(piece)) return;
-    const sheets = BASE.hashSheetsToSheets(BASE.getPieceHash(piece));
+    const sheets = loadSheetsFilled(piece);
     const cellHistories = sheetsData.map(sheet => sheet.cellHistory);
     const sheetDataPrompt = sheets.map((sheet, index) => sheet.getTableText(index)).join('\n')
     const sheetsValueCount = estimateTokenCount(sheetDataPrompt);

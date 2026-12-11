@@ -1,3 +1,4 @@
+import { loadSheetsFilled } from '../../core/sheetRepair.js';
 // standaloneAPI.js
 import {BASE, DERIVED, EDITOR, SYSTEM, USER} from '../../core/manager.js';
 import LLMApiService from "../../services/llmApi.js";
@@ -681,7 +682,7 @@ export function ext_getAllTables() {
     }
 
     // 2. 基于最新的 hash_sheets 创建/更新 Sheet 实例
-    const tables = BASE.hashSheetsToSheets(BASE.getPieceHash(piece));
+    const tables = loadSheetsFilled(piece);
     if (!tables || tables.length === 0) {
         return [];
     }
@@ -720,7 +721,7 @@ export function ext_exportAllTablesAsJson() {
         return {};
     }
 
-    const tables = BASE.hashSheetsToSheets(BASE.getPieceHash(piece));
+    const tables = loadSheetsFilled(piece);
     if (!tables || tables.length === 0) {
         return {};
     }

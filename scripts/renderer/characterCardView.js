@@ -68,7 +68,7 @@ const safeAsync = async (fn, fallback = null) => { try { return await fn(); } ca
 function buildModel() {
     const piece = BASE.getLastSheetsPiece()?.piece;
     // 补全缺的表；补全出错时退回直接读这一层
-    const sheets = safe(() => loadSheetsFilled(piece), null) || safe(() => BASE.hashSheetsToSheets(BASE.getPieceHash(piece)), []) || [];
+    const sheets = safe(() => loadSheetsFilled(piece), null) || safe(() => loadSheetsFilled(piece), []) || [];
     const built = safe(() => CD.buildProfiles(sheets), null) || { list: [], index: new Map(), orphans: [] };
     const list = [...built.list];
     const index = new Map(built.index);

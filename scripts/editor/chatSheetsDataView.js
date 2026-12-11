@@ -1,3 +1,4 @@
+import { fillMissingSheets } from '../../core/sheetRepair.js';
 import { summaryConfig } from '../../core/summaryManager.js';
 import { V2 } from '../../core/v2keys.js';
 import { BASE, DERIVED, EDITOR, SYSTEM, USER } from '../../core/manager.js';
@@ -880,7 +881,7 @@ async function renderSheetsDOM(mesId = -1) {
     else DERIVED.any.isRenderLastest = false;
     DERIVED.any.renderDeep = deep;
 
-    const sheets = BASE.hashSheetsToSheets(BASE.getPieceHash(piece));
+    const sheets = BASE.hashSheetsToSheets(fillMissingSheets(BASE.getPieceHash(piece), piece));
     sheets.forEach((sheet) => {
         sheet.hashSheet = sheet.hashSheet.filter((row) => {
             return (sheet.cells.get(row[0])?.isDeleted !== true);

@@ -1,3 +1,4 @@
+import { loadSheetsFilled } from './sheetRepair.js';
 import { APP, BASE, USER } from './manager.js';
 import { V2 } from './v2keys.js';
 import { buildLocationTree, currentPlacePath, nodePath, renderTreeText } from './locationTree.js';
@@ -222,7 +223,7 @@ let drawing = false;
  */
 export async function drawAiMap(force = false, size = mapSize()) {
     const { piece } = BASE.getLastSheetsPiece();
-    const sheets = piece ? BASE.hashSheetsToSheets(BASE.getPieceHash(piece)) : [];
+    const sheets = piece ? loadSheetsFilled(piece) : [];
     const tree = buildLocationTree(USER.getContext().chat || [], sheets);
     const path = currentPlacePath(tree);
     if (!path) return null;
