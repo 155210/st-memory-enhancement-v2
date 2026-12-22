@@ -280,7 +280,7 @@ export async function runSummaryPipeline(piece, floor, { sourcePiece = piece, co
             // 等待期间后面可能又记了新事件：只要要写进总结的那几条还原样排在最前面就照写
             if (rowsText(readRows(t.events).slice(0, picked.length)) === text) {
                 const names = collectNames(t.sheets);
-                const range = `${rangeStart(state, floor)}-${floor}`;
+                const range = `${rangeStart(state, floor, t.summary)}-${floor}`;
                 appendRow(t.summary, summaryData(t.summary, { content, level: LEVELS[0], range, roles: findRolesInText(text, names).join('|') }));
                 deleteRows(t.events, readRows(t.events).slice(0, picked.length).map(r => r.rowIndex));
                 appendPast(t.sheets, past);
@@ -413,10 +413,16 @@ export async function undoLastSummary() {
     return { ok: true, message: `已撤回（${mode}）：${(entry.log || []).join('；') || '大总结'}` };
 }
 
-/** 这条大总结从哪层开始：上次写大总结那层的下一层；从没写过时用导入 v2 的楼层，新聊天从 0 开始 */
-function rangeStart(state, floor) {
+/**
+ * 这条大总结从哪层开始：上次写大总结那层的下一层。
+ * 这个聊天里从没写过时：表里已有的总结写着楼层范围（别的程序导入的聊天，总结是连同表格一起带进来的），接在最大的那个楼号后面；
+ * 再没有就用导入 v2 的楼层，新聊天从 0 开始
+ */
+function rangeStart(state, floor, summarySheet) {
     const previous = state.summaryFloors.filter(f => f < floor).pop();
     if (previous !== undefined) return previous + 1;
+    const ends = summarySheet ? readSummaryRows(summarySheet).flatMap(r => String(r.range).match(/\d+/g) || []).map(Number).filter(n => n < floor) : [];
+    if (ends.length) return Math.max(...ends) + 1;
     const imported = USER.getContext().chatMetadata?.[V2.chatImport]?.floor;
     return Number.isInteger(imported) ? imported + 1 : 0;
 }
