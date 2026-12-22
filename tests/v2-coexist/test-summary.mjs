@@ -299,3 +299,34 @@ console.log('✓ 任务表自动清理已完成的');
   assert.deepEqual(dump(load(chat[k3]).by('事件历史')).map(r => r[0]), ['一事', '二事', '三事', '四事', '五事'], '撤回后不重复');
   console.log('✓ 写大总结时事件历史留最后几条');
 }
+
+// 别的程序导入的聊天：大总结表里已经带着写好楼层范围的总结，这个聊天里插件自己还没写过，新总结接在后面而不是从 0 开始
+{
+  DERIVED.any.chatSheetMap = {};
+  chat.length = 0; Object.keys(chatMetadata).forEach(k => delete chatMetadata[k]); asked.length = 0;
+  Object.assign(USER.tableBaseSetting, { v2_summary_event_threshold: 2, v2_summary_event_keep: 0, v2_summary_batch: 50 });
+  for (let i = 0; i < 6; i++) pushFloor(`第${i}层`);
+  const last = chat.length - 1;
+  [
+    mkChat('角色特征表格', ['角色名', '性格'], [['林悠悠', '开朗']]),
+    mkChat('事件历史', ['事件', '日期', '地点', '情绪'], [['一事', '', '', ''], ['二事', '', '', '']]),
+    mkChat('大总结', ['内容', '层级', '楼层范围', '涉及角色'], [['导入时带来的总结', '大', '0-4', '']]),
+    mkChat('总结归档', ['内容', '层级', '楼层范围', '涉及角色'], []),
+  ].forEach(s => s.save(chat[last], true));
+  const log = await SM.runSummaryPipeline(chat[last], last);
+  assert.equal(log.length, 1, log.join());
+  assert.deepEqual(dump(load(chat[last]).by('大总结')).map(r => r[2]), ['0-4', `5-${last}`]);
+
+  // 表里的总结没写楼层范围（旧版导入的）：没有可接的，照旧从 0 开始
+  DERIVED.any.chatSheetMap = {};
+  Object.keys(chatMetadata).forEach(k => delete chatMetadata[k]);
+  [
+    mkChat('角色特征表格', ['角色名', '性格'], [['林悠悠', '开朗']]),
+    mkChat('事件历史', ['事件', '日期', '地点', '情绪'], [['三事', '', '', ''], ['四事', '', '', '']]),
+    mkChat('大总结', ['内容', '层级', '楼层范围', '涉及角色'], [['没写范围的总结', '', '', '']]),
+    mkChat('总结归档', ['内容', '层级', '楼层范围', '涉及角色'], []),
+  ].forEach(s => s.save(chat[last], true));
+  await SM.runSummaryPipeline(chat[last], last);
+  assert.deepEqual(dump(load(chat[last]).by('大总结')).map(r => r[2]), ['', `0-${last}`]);
+  console.log('✓ 导入的聊天：楼层范围接在已有总结后面');
+}
