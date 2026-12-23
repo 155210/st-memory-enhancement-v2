@@ -116,12 +116,13 @@ function insertPath(root, segments, current) {
  * 从聊天记录建树
  * @param {Object[]} chat
  * @param {Object[]} sheets 没有标签时用时空表的地点列
- * @returns {{ root: Object, current: Object|null, currentFloor: number }}
+ * @returns {{ root: Object, current: Object|null, currentFloor: number, stops: { node: Object, floor: number }[] }} stops 是按先后走过的每一站，原地没动的几层算一站
  */
 export function buildLocationTree(chat = USER.getContext().chat || [], sheets = []) {
     const root = newNode('', null);
     let current = null;
     let currentFloor = -1;
+    const stops = [];
     chat.forEach((m, floor) => {
         if (!m || m.is_user) return;
         for (const place of placesInMessage(m.mes)) {
@@ -133,6 +134,8 @@ export function buildLocationTree(chat = USER.getContext().chat || [], sheets = 
                 if (n.firstFloor === -1) n.firstFloor = floor;
                 n.lastFloor = floor;
             }
+            if (node === current) stops[stops.length - 1].floor = floor;
+            else stops.push({ node, floor });
             current = node;
             currentFloor = floor;
         }
@@ -148,7 +151,7 @@ export function buildLocationTree(chat = USER.getContext().chat || [], sheets = 
             if (segments.length) { current = insertPath(root, segments, null); current.visits = 1; break; }
         }
     }
-    return { root, current, currentFloor };
+    return { root, current, currentFloor, stops };
 }
 
 /** 文字版地点树（给 AI 或面板看），当前地点标 ★ */

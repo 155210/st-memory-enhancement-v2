@@ -1,5 +1,5 @@
 // 用法：node --import ./tests/v2-coexist/register.mjs tests/v2-coexist/test-map.mjs "$PWD"
-// 检查阶段 5：时间标签拆地点、地点树、框图、AI 地图缓存、地名召回、同区域分档
+// 检查阶段 5：时间标签拆地点、地点树、路线地图、AI 地图缓存、地名召回、同区域分档
 import assert from 'node:assert/strict';
 const REPO = process.argv[2];
 const chain = () => { const f = function(){}; const p = new Proxy(f, { get: (t, k) => k === 'then' ? undefined : (k === Symbol.toPrimitive ? () => '' : (k === 'length' ? 0 : p)), apply: () => p, construct: () => p }); return p; };
@@ -61,13 +61,36 @@ assert.equal(tree.currentFloor, 4);
 assert.match(LT.renderTreeText(tree), /- 走廊 ★当前/);
 console.log('✓ 地点树：同名复用、相对地点接回、当前地点');
 
-const svg = WM.renderBoxMap(tree, ['林悠悠']);
-assert.match(svg, /^<svg class="v2-world-map"/);
-assert.match(svg, /城南安置房/);
-assert.match(svg, /走廊 ★/);
-assert.match(svg, /在场：林悠悠/);
-assert.doesNotMatch(svg, /学校/, '只画当前所在的大区域');
-console.log('✓ 程序框图');
+// 路线地图：先后几站、分地和处、画一帧
+const JM = await import(REPO + '/core/journeyMap.js');
+assert.deepEqual(tree.stops.map(s => [s.node.name, s.floor]), [['走廊', 0], ['602室', 2], ['走廊', 2], ['天台', 3], ['走廊', 4]], '按先后记下每一站');
+assert.deepEqual(LT.buildLocationTree([ai('『6月1日-08:00-学校天台』'), ai('『6月1日-09:00-学校天台』')], []).stops.map(s => s.floor), [1], '原地没动算一站');
+const journey = JM.buildJourney(tree);
+assert.deepEqual(journey.areas.map(a => [a.name, a.rooms.map(r => r.name)]), [['城南安置房', ['走廊', '602室']], ['学校', ['天台']]]);
+assert.deepEqual(journey.stops.map(s => [s.a, s.r]), [[0, 0], [0, 1], [0, 0], [1, 0], [0, 0]]);
+assert.deepEqual(JM.recentRoute(journey.stops, 4), [1, 0], '往回走到重复的地方为止');
+const colors = JM.journeyColors('rgb(225, 138, 36)');
+const end = { t: 4, from: 4, a: 0, r: 0 };
+const svg = JM.renderJourney(journey, end, { colors, height: 500, people: ['林悠悠'] });
+assert.match(svg, />走廊</); assert.match(svg, />学校</); assert.match(svg, />林</); assert.match(svg, />你</);
+assert.doesNotMatch(svg, /NaN|undefined/);
+// 都在一个大地方里：往里拆一层，每处一块；自己也停过的单独算一块
+const one = JM.buildJourney(LT.buildLocationTree(['天京', '天京>东市', '天京>西市', '天京>东市'].map(p => ai(`『6月1日 09:00 ${p}』`)), []));
+assert.deepEqual(one.areas.map(a => a.name), ['天京', '东市', '西市']);
+assert.deepEqual(one.stops.map(s => s.a), [0, 1, 2, 1]);
+// 地方很多：最多画 16 块，当前地点一定在，其余计数
+const many = JM.buildJourney(LT.buildLocationTree(Array.from({ length: 30 }, (_, i) => ai(`『6月1日 09:00 甲${i}>里${i}』`)), []));
+assert.equal(many.areas.length, 16); assert.equal(many.hidden, 14);
+assert.equal(many.areas[many.stops[many.stops.length - 1].a].name, '甲29');
+// 没有时间标签：只有时空表的当前地点，没有路
+const lone = JM.buildJourney({ ...LT.buildLocationTree(['『6月1日 09:00 <b>&店』'].map(ai), []), stops: [] });
+assert.equal(lone.stops.length, 1);
+assert.doesNotMatch(JM.renderJourney(lone, { t: 0, from: 0, a: 0, r: lone.stops[0].r }, { colors, height: 500 }), /<b>|NaN/, '地名转义');
+assert.equal(JM.buildJourney(LT.buildLocationTree([], [])), null);
+assert.equal(JM.journeyColors('').accent, 'rgb(225,138,36)');
+assert.deepEqual(JM.wrapName('城南安置房', 4), ['城南安', '置房']);
+assert.deepEqual(JM.wrapName('一二三四五六七八九', 4), ['一二三四', '五六七…']);
+console.log('✓ 路线地图');
 
 const cleaned = WM.sanitizeSvg('前言<svg onload="alert(1)"><script>x</script><a href="javascript:alert(1)">a</a><rect onclick="y" width="1"/></svg>后记');
 assert.match(cleaned, /^<svg[\s\S]*<rect width="1"\/><\/svg>$/);
@@ -109,9 +132,10 @@ assert.equal(r.cached, true);
 assert.equal(asks, 1, '同一地点只画一次');
 assert.ok(chatMetadata[V2.mapCache]['城南安置房>7栋>6楼>走廊'].svg.startsWith('<svg'));
 USER.tableBaseSetting.v2_map_mode = 'box';
-assert.equal(await WM.maybeDrawOnNewPlace(), null, '框图模式不发请求');
-assert.match(WM.mapPanelHtml(LT.buildLocationTree(chat, sheets), ['林悠悠'], 'box'), /v2-world-map/);
-console.log('✓ AI 地图按地点缓存，框图模式不花 token');
+assert.equal(await WM.maybeDrawOnNewPlace(), null, '路线地图模式不发请求');
+assert.match(WM.mapPanelHtml(LT.buildLocationTree(chat, sheets), ['林悠悠'], 'box'), /data-v2-journey/);
+assert.match(WM.mapPanelHtml(LT.buildLocationTree([], []), [], 'box'), /还没有地点记录/);
+console.log('✓ AI 地图按地点缓存，路线地图模式不花 token');
 
 // 地名召回：本轮没人出场，按地点找回
 const recall = SM.buildRecallBlock(sheets);
@@ -129,6 +153,5 @@ assert.match(fitted, /viewBox="0 0 600 400"/);
 assert.match(fitted, /width="100%"/);
 assert.doesNotMatch(fitted, /height="400"/);
 assert.match(fitted, /<g class="v2m-viewport"><rect/);
-assert.match(WM.renderBoxMap(LT.buildLocationTree(chat, sheets), [], 360, 500), /viewBox="0 0 360 500"[\s\S]*v2m-viewport/, '框图按给的尺寸画、能缩放');
 console.log('map mobile ok');
 
