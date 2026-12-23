@@ -1,14 +1,14 @@
 import { loadSheetsFilled } from './sheetRepair.js';
 import { APP, BASE, USER } from './manager.js';
 import { V2 } from './v2keys.js';
-import { buildLocationTree, currentPlacePath, nodePath, renderTreeText } from './locationTree.js';
+import { buildLocationTree, currentPlacePath, renderTreeText } from './locationTree.js';
 import { getHeaders, stripColumnMark } from './rowIdentity.js';
 import { readRows, recentText, summaryHooks } from './summaryManager.js';
 
 /**
  * @description P3 世界地图，设置里三选一：
  * @description - off：不画
- * @description - box：程序按地点树画框图，不花 token
+ * @description - box：程序按地点树画路线地图（journeyMap.js），不花 token
  * @description - ai：让 AI 画当前地点的平面示意图（SVG），按地点缓存，只有到新地点才画
  */
 
@@ -28,60 +28,6 @@ export function presentNames(sheets) {
         return clean(value).split(/[/、,，|｜\s]+/).map(clean).filter(Boolean);
     }
     return [];
-}
-
-/**
- * 程序画框图：当前地点所在的最大区域，子地点按格子排在父地点里，当前地点一路高亮
- * @returns {string} SVG，没有地点时为空串
- */
-export function renderBoxMap(tree, present = [], width = 800, height = 560) {
-    if (!tree.current) return '';
-    let top = tree.current;
-    while (top.parent && top.parent.parent) top = top.parent;
-    const onPath = new Set();
-    for (let n = tree.current; n && n.parent; n = n.parent) onPath.add(n);
-    const parts = [];
-    const draw = (node, x, y, w, h, depth) => {
-        const isCurrent = node === tree.current;
-        // 按框宽换行（约 13px 一个字），超出行数的最后一行加省略号
-        const perLine = Math.max(2, Math.floor((w - 12) / 13));
-        const wrap = (text, maxLines) => {
-            const chars = [...text];
-            const lines = [];
-            for (let i = 0; i < chars.length && lines.length < maxLines; i += perLine) lines.push(chars.slice(i, i + perLine).join(''));
-            if (chars.length > perLine * maxLines) lines[lines.length - 1] = `${[...lines[lines.length - 1]].slice(0, perLine - 1).join('')}…`;
-            return lines;
-        };
-        const spans = (lines, x0, lineHeight) => lines.map((line, i) => `<tspan x="${x0.toFixed(1)}" dy="${i ? lineHeight : 0}">${esc(line)}</tspan>`).join('');
-        const highlighted = onPath.has(node);
-        const nameLines = wrap(node.name + (isCurrent ? ' ★' : ''), Math.max(1, Math.min(6, Math.floor((h - 8) / 16))));
-        parts.push(`<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="${isCurrent ? 'var(--v2m-current)' : highlighted ? 'var(--v2m-path)' : 'var(--v2m-box)'}" stroke="var(--v2m-line)" stroke-width="${highlighted ? 2 : 1}"><title>${esc(nodePath(node).join('>'))}：去过 ${node.visits} 次</title></rect>`
-            + `<text x="${(x + 6).toFixed(1)}" y="${(y + 15).toFixed(1)}" class="v2m-name">${spans(nameLines, x + 6, 15)}</text></g>`);
-        let textBottom = 15 + (nameLines.length - 1) * 15;
-        if (isCurrent && present.length) {
-            const peopleLines = wrap(`在场：${present.slice(0, 8).join('、')}`, 2);
-            parts.push(`<text x="${(x + 6).toFixed(1)}" y="${(y + textBottom + 17).toFixed(1)}" class="v2m-people">${spans(peopleLines, x + 6, 14)}<title>${esc(present.join('、'))}</title></text>`);
-            textBottom += 17 + (peopleLines.length - 1) * 14;
-        }
-        const children = [...node.children.values()].sort((a, b) => (onPath.has(b) - onPath.has(a)) || b.visits - a.visits).slice(0, 12);
-        if (!children.length || depth >= 4 || w < 60 || h < 50) return;
-        const top = textBottom + 7;
-        const cols = Math.ceil(Math.sqrt(children.length * (w / h)));
-        const rows = Math.ceil(children.length / cols);
-        const pad = 6;
-        const cw = (w - pad * (cols + 1)) / cols;
-        const ch = (h - top - pad * (rows + 1)) / rows;
-        if (cw < 30 || ch < 24) return;
-        children.forEach((child, i) => {
-            const cx = x + pad + (i % cols) * (cw + pad);
-            const cy = y + top + pad + Math.floor(i / cols) * (ch + pad);
-            draw(child, cx, cy, cw, ch, depth + 1);
-        });
-    };
-    draw(top, 4, 4, width - 8, height - 8, 0);
-    return `<svg class="v2-world-map" viewBox="0 0 ${width} ${height}" width="100%" style="${MAP_STYLE}">
-<style>.v2-world-map{--v2m-line:var(--SmartThemeBodyColor,#888);--v2m-box:transparent;--v2m-path:color-mix(in srgb,var(--SmartThemeQuoteColor,#6a9) 18%,transparent);--v2m-current:color-mix(in srgb,var(--SmartThemeEmColor,#c96) 35%,transparent)}.v2m-name{font-size:13px;fill:var(--SmartThemeBodyColor,#ddd)}.v2m-people{font-size:12px;fill:var(--SmartThemeEmColor,#c96)}</style>
-<g class="v2m-viewport">${parts.join('\n')}</g></svg>`;
 }
 
 const MAP_STYLE = 'height:auto;max-height:70vh;touch-action:none;user-select:none;-webkit-user-select:none';
@@ -281,11 +227,11 @@ export async function maybeDrawOnNewPlace() {
 /** 地图弹窗内容 */
 export function mapPanelHtml(tree, present, mode = mapMode()) {
     const path = currentPlacePath(tree);
-    const header = `<p style="margin:0 0 6px">当前地点：<b>${esc(path || '不详')}</b>${present.length ? `　在场：${esc(present.join('、'))}` : ''}</p>`;
+    const header = `<p style="margin:0 0 6px">当前地点：<b>${esc(path || '不详')}</b>${present.length && mode !== 'box' ? `　在场：${esc(present.join('、'))}` : ''}</p>`;
     let body = '';
     if (mode === 'box') {
-        const { width, height } = mapSize();
-        body = renderBoxMap(tree, present, width, height) || '<p>还没有地点记录</p>';
+        // 空位，弹窗打开后由 mountJourneyMap 画
+        body = tree.current ? '<div data-v2-journey></div>' : '<p>还没有地点记录</p>';
     }
     if (mode === 'ai') {
         const cached = path ? cachedMap(path) : null;
