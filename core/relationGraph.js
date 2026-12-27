@@ -79,7 +79,7 @@ export function buildGraph(sheets, maxNodes = 30) {
             const key = [a, b].sort().join('\u0000');
             if (seenPairs.has(key)) continue;
             seenPairs.add(key);
-            pairs.push({ a, b, label: short(label, 40), weight: 1, kind: 'pair' });
+            pairs.push({ a, b, label: short(label, 40), full: label, weight: 1, kind: 'pair' });
             if (a !== userName) bump(a, 1);
             if (b !== userName) bump(b, 1);
         }

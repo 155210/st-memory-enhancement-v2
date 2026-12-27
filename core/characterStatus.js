@@ -150,6 +150,15 @@ export function parseValue(raw) {
 /** 数值：普通数字或 ml */
 const valueNumber = (raw) => { const p = parseValue(raw); return p.num ?? p.ml; };
 
+/** 在一个人的状态字段里按词找数值：找不到或不是数字就是 undefined */
+export function statusNumber(st, word) {
+    if (!st?.fields) return undefined;
+    const label = Object.keys(st.fields).find(k => k.includes(word));
+    if (!label) return undefined;
+    const p = parseValue(st.fields[label]);
+    return Number.isFinite(p.num) ? p.num : undefined;
+}
+
 /** 字段名归到曲线字段：「对<user>好感」→ 好感 */
 function historyKey(label) {
     for (const [word, key] of HISTORY_FIELDS) if (label.includes(word)) return key;

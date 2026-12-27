@@ -484,6 +484,10 @@ function InitBinging() {
     $('#table_v2_map_mode').on('change', function () {
         USER.tableBaseSetting.v2_map_mode = this.value;
     });
+    // v2：人物关系图的样子
+    $('#table_v2_graph_style').on('change', function () {
+        USER.tableBaseSetting.v2_graph_style = this.value;
+    });
     // v2：角色表分档发送、定时提醒
     $('#table_v2_tier_switch').change(function () {
         USER.tableBaseSetting.v2_tier_enabled = this.checked;
@@ -805,6 +809,7 @@ export function renderSetting() {
     updateSwitch('#table_edit_switch', USER.tableBaseSetting.isAiWriteTable);
     $('#table_v2_theme').val(normalizeTheme(USER.tableBaseSetting.v2_theme));
     $('#table_v2_map_mode').val(USER.tableBaseSetting.v2_map_mode || 'box');
+    $('#table_v2_graph_style').val(USER.tableBaseSetting.v2_graph_style || 'classic');
     $('#table_v2_extra_api').val(USER.tableBaseSetting.v2_extra_api || '');
     updateSwitch('#table_v2_request_panel_switch', USER.tableBaseSetting.v2_request_panel !== false);
     renderPresetPanel();

@@ -168,6 +168,8 @@ export const defaultSettings = await switchLanguage('__defaultSettings__', {
     v2_theme: 'blue',
     // v2：地图 off 关闭 / box 程序画路线地图 / ai AI 画示意图
     v2_map_mode: 'box',
+    // v2：人物关系图 classic 原版 / sea 深海 / wall 红线墙 / season 四季 / stamp 邮票 / net 头像网 / chalk 黑板
+    v2_graph_style: 'classic',
     // v2：额外请求（大总结、地图、回填、融合）用哪个 API：'' 沿用「表格总结/整理」的「使用主API」，main 主API，custom 自定义API
     v2_extra_api: '',
     v2_extra_preset_enabled: false,
