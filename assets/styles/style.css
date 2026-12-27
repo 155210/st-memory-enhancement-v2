@@ -880,6 +880,55 @@ body[class*="v2-theme-"] .v2-relation-graph {
     background: var(--v2t-bg);
 }
 
+/* ---------- v2：人物关系图的窗口 ---------- */
+.v2g-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 0 0 6px; font-size: 14px; }
+.v2g-bar label { display: flex; align-items: center; gap: 8px; margin: 0; }
+.v2g-bar select.text_pole { width: auto; min-width: 104px; margin: 0; }
+.v2g-bar .menu_button { margin: 0; white-space: nowrap; }
+.v2g-bar .v2g-close { margin-left: auto; min-width: 40px; }
+.v2g-root.is-classic .v2g-close, .v2g-root:not(.is-classic) .v2g-reset { display: none; }
+/* 新样子占满屏幕；电脑上是竖着的一张 */
+.popup.v2g-full {
+    width: 100vw;
+    min-width: 0 !important;
+    max-width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+}
+.popup.v2g-full .popup-body { width: 100%; max-height: none; padding: 0; }
+.popup.v2g-full .popup-content { margin: 0; padding: 0; overflow: auto; }
+.popup.v2g-full .popup-controls, .popup.v2g-full .popup-button-close { display: none; }
+.popup.v2g-full .v2g-root { display: flex; flex-direction: column; min-height: 100%; }
+.popup.v2g-full .v2g-bar { position: sticky; top: 0; z-index: 2; padding: 5px 8px; background: var(--SmartThemeBlurTintColor); }
+.popup.v2g-full .v2g-holder { flex: 1; }
+@media (min-width: 701px) {
+    .popup.v2g-full { width: fit-content; min-width: 412px !important; height: 94vh !important; height: 94dvh !important; border-radius: 10px; overflow: hidden; }
+}
+.v2g-wait { padding: 40vh 16px 0; color: #fff; font-size: 15px; text-align: center; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+/* 画面宽 412 格，--u 是一格几像素 */
+.v2g-canvas { position: relative; margin: 0 auto; text-align: left; font-family: "Noto Sans SC", "PingFang SC", "HarmonyOS Sans SC", system-ui, sans-serif; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
+.v2g-canvas svg { display: block; width: 100%; height: auto; }
+.v2g-canvas [data-i], .v2g-canvas [data-q] { cursor: pointer; outline: none; }
+.v2g-canvas header { position: absolute; left: calc(18 * var(--u)); right: calc(18 * var(--u)); top: calc(12 * var(--u)); pointer-events: none; }
+.v2g-canvas .v2g-title { font-size: calc(22 * var(--u)); line-height: 1.2; font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2g-canvas .v2g-note { display: -webkit-box; margin-top: calc(2 * var(--u)); font-size: calc(13.5 * var(--u)); line-height: 1.3; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* 平时整张网都清楚；点了人，别的线和人退后，但还看得见 */
+.v2g-canvas .ln, .v2g-canvas .ns > [data-i], .v2g-canvas .mk, .v2g-canvas .dd { transition: opacity .28s; }
+.v2g-canvas.sel .ln { opacity: var(--ln, .22); }
+.v2g-canvas .off { opacity: var(--off, .42); }
+.v2g-canvas.sel .mk { opacity: .42; }
+.v2g-canvas.sel .dd { opacity: .25; }
+.v2g-canvas [data-i]:focus-visible .rg { stroke: #ff9d2e; stroke-width: 3; }
+.v2g-canvas .grow { stroke-dasharray: 1; animation: v2g-grow .5s cubic-bezier(.3, .7, .3, 1) both; }
+.v2g-canvas .pop { animation: v2g-pop .28s .26s both; }
+@keyframes v2g-grow { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes v2g-pop { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .v2g-canvas * { transition: none !important; animation: none !important; } }
+
 /* ---------- v2：额外请求面板 ---------- */
 #v2_request_panel {
     position: fixed;
@@ -1256,7 +1305,7 @@ div.v2cc-rowitem { min-height: var(--v2cc-tap); padding: 4px 8px; border-radius:
 .v2s-fields input.text_pole { width: 72px; flex-shrink: 0; margin: 0; text-align: center; }
 .v2s-row > select, .v2s-row > input.text_pole { flex: 1; min-width: 0; max-width: 60%; margin: 0; }
 .v2s-card .checkbox_label { margin: 2px 0; }
-.v2s-card .toggle-description { opacity: .7; }
+.v2s-card .toggle-description { opacity: .7; max-width: 100%; }
 .v2s-card textarea { margin: 0; box-sizing: border-box; }
 .v2s-card .v2p-panel, .v2s-card .v2-inline-output { margin: 2px 0; }
 .v2s-card input.text_pole, .v2s-card select.text_pole { box-sizing: border-box; max-width: 100%; }

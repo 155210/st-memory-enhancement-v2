@@ -6,8 +6,8 @@ import { nodePath } from './locationTree.js';
  */
 
 const MAX_AREAS = 16;       // 最多画这么多块地
-const MAX_ROOMS = 9;        // 放大的那块地里最多画这么多处
-const MAX_PEOPLE = 6;
+const MAX_ROOMS = 7;        // 放大的那块地里最多画这么多处
+const MAX_PEOPLE = 7;
 
 const escapeHtml = (text) => String(text ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const fixed = (v) => Math.round(v * 10) / 10;
@@ -58,7 +58,7 @@ export function buildJourney(tree) {
         const own = tops[top].self || tops[top];
         if (nodes.length === 1 && nodes[0] === own) return { name: own.name, nodes: [], rooms: [] };
         const names = nodes.map(n => n.name);
-        const rooms = nodes.map(n => ({ name: names.filter(x => x === n.name).length > 1 && n !== own ? n.parent.name + n.name : n.name, path: nodePath(n).join('>') }));
+        const rooms = nodes.map(n => ({ name: names.filter(x => x === n.name).length > 1 && n !== own ? n.parent.name + n.name : n.name, short: n.name, path: nodePath(n).join('>') }));
         return { name: own.name, nodes, rooms };
     });
     const list = [];
@@ -111,9 +111,10 @@ function block(p, x, y, w, d, z, h, c, attrs = '') {
     return `<g ${attrs}>${sides}${polygon([p(x, y, z + h), p(x + w, y, z + h), p(x + w, y + d, z + h), p(x, y + d, z + h)], `fill="${c.t}" ${s}`)}</g>`;
 }
 
-function person(x, y, char, isUser, colors) {
-    return `<g pointer-events="none"><ellipse cx="${fixed(x)}" cy="${fixed(y)}" rx="10.4" ry="4.7" fill="#000" fill-opacity=".34"/><path d="M${fixed(x)} ${fixed(y)}v-17" stroke="${isUser ? '#FFF' : '#171717'}" stroke-width="3"/>`
-        + `<circle cx="${fixed(x)}" cy="${fixed(y - 30)}" r="13" fill="${isUser ? '#FFF' : '#171717'}" stroke="${isUser ? '#171717' : colors.light}" stroke-width="1.5"/>${label(x, y - 30, char, 14.5, isUser ? '#171717' : colors.pale, 900)}</g>`;
+/** 小人，名字写在脚下 */
+function person(x, y, name, isUser) {
+    const text = [...name].length > 6 ? `${[...name].slice(0, 5).join('')}…` : name;
+    return `<g pointer-events="none"><ellipse cx="${fixed(x)}" cy="${fixed(y)}" rx="8" ry="3" fill="#000" fill-opacity=".3"/><path d="M${fixed(x - 6)} ${fixed(y)}q0-12 6-12t6 12Z" fill="${isUser ? '#FFF' : '#171717'}"/><circle cx="${fixed(x)}" cy="${fixed(y - 16)}" r="5" fill="${isUser ? '#FFF' : '#171717'}"/>${label(x, y + 9, text, 13, isUser ? '#FFF' : '#171717', 900)}</g>`;
 }
 
 /** 两点之间拱起来的一段路 */
@@ -130,7 +131,7 @@ function arc(from, to, up) {
 function floorPlan(rooms, active) {
     const others = rooms.filter(i => i !== active);
     const rows = others.length > 3 ? 2 : others.length ? 1 : 0;
-    const front = rows === 2 ? 0.42 : rows ? 0.48 : 1;
+    const front = rows === 2 ? 0.54 : rows ? 0.56 : 1;
     const perRow = Math.ceil(others.length / (rows || 1));
     const out = [];
     for (let row = 0; row < rows; row++) {
@@ -232,17 +233,18 @@ export function renderJourney(journey, view, { colors, height, people = [], play
         plate += block(q, b.x + g, b.y + g, b.w - 2 * g, b.d - 2 * g, 0, h, isNow ? colors.lit : active ? colors.sel : colors.off, `data-r="${b.i}" ${button(name)}`);
         if (!fade) continue;
         const whole = plan.length === 1;
-        const m = q(b.x + b.w * (active && isNow && !whole ? 0.2 : 0.5), b.y + b.d * (whole && isNow ? 0.3 : 0.5), h);
-        const size = !active ? (plan.length > 7 ? 13 : 15) : [...name].length > 8 ? 17 : 21;
-        plate += labelLines(m[0], m[1], wrapName(name, !active ? 4 : isNow && !whole ? (size === 17 ? 5 : 4) : 8), size, isNow ? colors.dark : active ? colors.pale : '#E6E6DC', active ? 900 : 700, `opacity="${fixed(fade)}" pointer-events="none"`);
+        // 你在的那处只写最后一层，全称在下面的说明里
+        const shown = isNow && b.i >= 0 ? area.rooms[b.i].short : name, length = [...shown].length;
+        const m = q(b.x + b.w * (isNow ? 0.13 : 0.5), b.y + b.d * 0.5, h);
+        const size = !active ? 13 : length > 8 ? 17 : isNow && length > 3 ? 16 : 21;
+        plate += labelLines(m[0], m[1], wrapName(shown, !active || isNow ? 4 : 8), size, isNow ? colors.dark : active ? colors.pale : '#E6E6DC', active ? 900 : 700, `opacity="${fixed(fade)}" pointer-events="none"`);
         if (!isNow) continue;
         plate += insidePath(q, journey, t, plan, b, colors, open);
-        const crowd = people.slice(0, MAX_PEOPLE), gap = Math.min(0.12, 0.4 / Math.max(1, crowd.length - 1));
-        const at = whole
-            ? (k) => [0.08 + k * 0.14, 0.74]
-            : (k) => [0.42 + k * gap, k % 2 ? 0.8 : 0.3];
-        plate += `<g opacity="${fixed(fade)}">${[...crowd.map((x, k) => [...at(k), [...x][0], false]), [0.93, whole ? 0.74 : 0.3, '你', true]]
-            .map(([x, y, c, me]) => [q(b.x + b.w * x, b.y + b.d * y, h), c, me]).sort((x, y) => x[0][1] - y[0][1]).map(([m, c, me]) => person(m[0], m[1], c, me, colors)).join('')}</g>`;
+        // 两排交错站，名字之间才不会叠；你站在最右边
+        const crowd = [...people.slice(0, MAX_PEOPLE).map(name => [name, false]), ['你', true]];
+        const cols = Math.ceil(crowd.length / 2), left = whole ? 0.3 : 0.36, gap = Math.min(0.24, (0.92 - left) / Math.max(1, cols - 1));
+        plate += `<g opacity="${fixed(fade)}">${crowd.map(([who, me], k) => [q(b.x + b.w * (left + Math.floor(k / 2) * gap), b.y + b.d * (k % 2 ? (whole ? 0.72 : 0.78) : (whole ? 0.38 : 0.26)), h), who, me])
+            .sort((x, y) => x[0][1] - y[0][1]).map(([m, who, me]) => person(m[0], m[1], who, me)).join('')}</g>`;
     }
     return `<defs><linearGradient id="${id}-cone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${colors.accent}" stop-opacity=".07"/><stop offset="1" stop-color="${colors.accent}" stop-opacity=".4"/></linearGradient></defs>`
         + `${ground}<g pointer-events="none">${routes}${labels}${badges}</g>${plate}`;
@@ -258,11 +260,11 @@ function roomsToShow(journey, a, r, t) {
     return [...keep].sort((x, y) => x - y);
 }
 
-/** 在同一块地里换了几处时，把最近三步画在放大图上 */
+/** 在同一块地里换了几处时，把刚走的一步画在放大图上 */
 function insidePath(q, journey, t, plan, here, colors, open) {
     if (open < 1) return '';
     const { stops } = journey, steps = [];
-    for (let k = t; k >= 0 && stops[k].a === stops[t].a && steps.length < 4; k--) steps.unshift(stops[k].r);
+    for (let k = t; k >= 0 && stops[k].a === stops[t].a && steps.length < 2; k--) steps.unshift(stops[k].r);
     let out = '';
     for (let j = 1; j < steps.length; j++) {
         const a = plan.find(b => b.i === steps[j - 1]), b = plan.find(x => x.i === steps[j]);
@@ -279,7 +281,7 @@ const STYLE = `.v2j{max-width:min(560px,max(340px,60vh));text-shadow:none;margin
 .v2j-tap{cursor:pointer;outline:none}.v2j-tap:focus-visible{filter:brightness(1.35)}
 .v2j-track{display:flex;height:28px;padding:11px 6px;box-sizing:border-box;cursor:pointer;touch-action:manipulation}.v2j-track i{flex:1;min-width:0;background:#3c3a34}.v2j-track .by{background:var(--v2j-track)}.v2j-track .on{flex:none;width:8px;background:#fff;transform:scaleY(2);border-radius:2px}
 .v2j-bar{display:flex;align-items:center;gap:14px;min-height:62px;padding:0 6px 6px}.v2j-bar button{flex:none;width:52px;height:52px;margin:0;padding:0;border:0;border-radius:50%;background:var(--v2j-accent);color:#1d1206;font-size:19px;line-height:1;cursor:pointer}
-.v2j-bar>div{min-width:0}.v2j-bar b{font-size:20px;font-weight:900;color:var(--v2j-light)}.v2j-bar span{margin-left:8px;font-size:13px;color:#a9a9a1}.v2j-bar p{font-size:14px}`;
+.v2j-bar>div{min-width:0}.v2j-bar b{font-size:20px;font-weight:900;color:var(--v2j-light)}.v2j-bar span{display:inline-block;margin-left:8px;font-size:13px;color:#a9a9a1}.v2j-bar p{font-size:14px}`;
 
 /**
  * 把地图放进弹窗里的空位并接上点按、回放
@@ -300,7 +302,7 @@ export function mountJourneyMap(root, tree, present = []) {
     root.style.setProperty('--v2j-accent', colors.accent);
     root.style.setProperty('--v2j-light', colors.light);
     root.style.setProperty('--v2j-track', colors.track);
-    root.innerHTML = `<style>${STYLE}</style><p>${end ? '数字是最近几站的先后，点一块地放大看，按 ▶ 从头走一遍' : '去过别的地方以后，这里会画出走过的路'}${hidden ? `。还有 ${hidden} 处去得少的没画出来` : ''}</p>`
+    root.innerHTML = `<style>${STYLE}</style><p>${end ? '点一块地放大看，按 ▶ 从头走一遍' : '去过别的地方以后，这里会画出走过的路'}${hidden ? `。还有 ${hidden} 处去得少的没画出来` : ''}</p>`
         + `<svg viewBox="0 0 412 ${height}"></svg>${end ? `<div class="v2j-track" style="gap:${end < 60 ? 2 : 0}px">${stops.map(() => '<i></i>').join('')}</div>` : ''}<div class="v2j-bar">${end ? '<button type="button" aria-label="回放">▶</button>' : ''}<div></div></div>`;
     const svg = root.querySelector('svg'), track = root.querySelector('.v2j-track'), play = root.querySelector('.v2j-bar button'), info = root.querySelector('.v2j-bar div');
 

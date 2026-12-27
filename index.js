@@ -5,7 +5,6 @@ import { buildTieredRows, computeTiers, tierConfig } from './core/sendTiers.js';
 import { planBackfill, runBackfill } from './core/backfill.js';
 import { generateFusion, insertFusion, selectFloors } from './core/fusion.js';
 import { downloadDiagnostics, installErrorCapture } from './core/diagnostics.js';
-import { attachGraphInteraction, buildGraph, layoutGraph, renderGraphSvg } from './core/relationGraph.js';
 import { applyTheme } from './core/themes.js';
 import { buildLocationTree } from './core/locationTree.js';
 import { cleanFinishedTasks } from './core/taskCleanup.js';
@@ -40,7 +39,7 @@ import { findActiveOriginal, importOriginalSettingsOnce, offerChatImport, import
 
 console.log("______________________记忆插件：开始加载______________________")
 
-const VERSION = '2.2.46-v2.48'
+const VERSION = '2.2.46-v2.50'
 // v2 的版本检查地址（v2 单独一个仓库，和原版的更新提示互不干扰）
 const V2_MANIFEST_URL = 'https://raw.githubusercontent.com/155210/st-memory-enhancement-v2/refs/heads/master/manifest.json'
 
@@ -1636,32 +1635,9 @@ jQuery(async () => {
 
     // P12：角色关系图
     $(document).on('click', '#table_v2_relation_graph_button', async function () {
-        const { piece } = BASE.getLastSheetsPiece()
-        const sheets = piece ? loadSheetsFilled(piece) : []
-        const graph = buildGraph(sheets, 30)
-        if (graph.nodes.length <= 1) return EDITOR.error('角色表里还没有角色')
-        // 画布按屏幕大小来：手机竖屏就画成竖的，1 个单位约等于 1 像素，字不会被缩得太小
-        const width = Math.max(320, Math.round(Math.min(window.innerWidth, 1000) - 48))
-        const height = Math.max(400, Math.round(window.innerHeight * 0.68))
-        const initial = layoutGraph(graph, width, height)
-        const copyPos = () => new Map([...initial].map(([k, v]) => [k, { ...v }]))
-        const touch = window.matchMedia?.('(pointer: coarse)')?.matches
-        const id = `v2_graph_${Date.now()}`
-        const hint = (graph.nodes.length > 10 ? '点一个人只看他的关系和关系词，再点一次复原。' : '') + (touch ? '拖圆点调位置，单指拖空白处平移，双指捏合缩放。' : '拖圆点调位置，拖空白处平移，滚轮缩放。')
-        const html = `<div id="${id}"><p style="margin:0 0 4px;font-size:13px">灰色实线：对你的关系；彩色实线：角色关系表里角色之间的关系；虚线：在大总结里一起出现过，越深越常一起。${hint}</p><div class="menu_button menu_button_icon v2g-reset" style="display:inline-flex;margin:0 0 4px"><i class="fa-solid fa-arrows-rotate"></i><a>重置位置</a></div><div class="v2g-holder"></div></div>`
-        // 重置：按最初的布局重画，拖动、缩放、聚焦都清掉
-        const draw = () => {
-            const holder = document.querySelector(`#${id} .v2g-holder`)
-            if (!holder) return
-            const pos = copyPos()
-            holder.innerHTML = renderGraphSvg(graph, pos, width, height)
-            attachGraphInteraction(holder.querySelector('svg'), graph, pos)
-        }
-        setTimeout(() => {
-            draw()
-            document.querySelector(`#${id} .v2g-reset`)?.addEventListener('click', draw)
-        }, 50)
-        await EDITOR.callGenericPopup(html, EDITOR.POPUP_TYPE.TEXT, '', { wide: true, large: true })
+        // 点开才加载画图的代码，平时不占东西
+        const { openRelationGraph } = await import('./scripts/renderer/relationGraphView.js')
+        await openRelationGraph()
     })
 
     // P3 / P4：地图和地点树

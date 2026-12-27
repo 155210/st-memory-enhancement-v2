@@ -72,7 +72,7 @@ assert.deepEqual(JM.recentRoute(journey.stops, 4), [1, 0], '往回走到重复�
 const colors = JM.journeyColors('rgb(225, 138, 36)');
 const end = { t: 4, from: 4, a: 0, r: 0 };
 const svg = JM.renderJourney(journey, end, { colors, height: 500, people: ['林悠悠'] });
-assert.match(svg, />走廊</); assert.match(svg, />学校</); assert.match(svg, />林</); assert.match(svg, />你</);
+assert.match(svg, />走廊</); assert.match(svg, />学校</); assert.match(svg, />林悠悠</); assert.match(svg, />你</);
 assert.doesNotMatch(svg, /NaN|undefined/);
 // 都在一个大地方里：往里拆一层，每处一块；自己也停过的单独算一块
 const one = JM.buildJourney(LT.buildLocationTree(['天京', '天京>东市', '天京>西市', '天京>东市'].map(p => ai(`『6月1日 09:00 ${p}』`)), []));
@@ -90,6 +90,10 @@ assert.equal(JM.buildJourney(LT.buildLocationTree([], [])), null);
 assert.equal(JM.journeyColors('').accent, 'rgb(225,138,36)');
 assert.deepEqual(JM.wrapName('城南安置房', 4), ['城南安', '置房']);
 assert.deepEqual(JM.wrapName('一二三四五六七八九', 4), ['一二三四', '五六七…']);
+// 地名连着写时归到已有的城市里
+const joined = LT.buildLocationTree(['星芒城>迎春路', '星芒城林家别墅>客厅'].map(p => ai(`『6月1日 09:00 ${p}』`)), []);
+assert.deepEqual([...joined.root.children.keys()], ['星芒城']);
+assert.equal(LT.currentPlacePath(joined), '星芒城>林家别墅>客厅');
 console.log('✓ 路线地图');
 
 const cleaned = WM.sanitizeSvg('前言<svg onload="alert(1)"><script>x</script><a href="javascript:alert(1)">a</a><rect onclick="y" width="1"/></svg>后记');

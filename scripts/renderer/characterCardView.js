@@ -114,20 +114,11 @@ const resolveName = (name) => {
     return model?.index.get(n) || (model?.byPrimary.has(n) ? n : null);
 };
 
-/** 状态字段里按词找数值 */
-function statusNumber(st, word) {
-    if (!st?.fields) return undefined;
-    const label = Object.keys(st.fields).find(k => k.includes(word));
-    if (!label) return undefined;
-    const p = CS.parseValue(st.fields[label]);
-    return Number.isFinite(p.num) ? p.num : undefined;
-}
-
 function sortCtx() {
     const state = CS.cardState();
     const numbers = {};
     for (const [primary, st] of Object.entries(state.status || {})) {
-        numbers[primary] = { 好感: statusNumber(st, '好感'), 臣服值: statusNumber(st, '臣服'), 累计高潮次数: statusNumber(st, '高潮次数') };
+        numbers[primary] = { 好感: CS.statusNumber(st, '好感'), 臣服值: CS.statusNumber(st, '臣服'), 累计高潮次数: CS.statusNumber(st, '高潮次数') };
     }
     return { appear: state.appear || {}, present: model.present, pins: CS.getPins(), numbers };
 }
@@ -536,7 +527,7 @@ function compareHtml(p) {
     const state = CS.cardState();
     const val = (x, word, tableKey) => {
         if (ui.privacy) return '已遮挡';
-        const v = statusNumber(state.status?.[x.primary], word) ?? (tableKey ? x.numbers?.[tableKey] : undefined);
+        const v = CS.statusNumber(state.status?.[x.primary], word) ?? (tableKey ? x.numbers?.[tableKey] : undefined);
         return v === undefined ? '—' : String(v);
     };
     const rows = [
@@ -567,7 +558,7 @@ function rosterListHtml() {
     const pins = CS.getPins();
     return list.map(p => {
         const st = state.status?.[p.primary];
-        const favor = statusNumber(st, '好感') ?? p.numbers?.好感;
+        const favor = CS.statusNumber(st, '好感') ?? p.numbers?.好感;
         const a = state.appear?.[p.primary];
         const tags = safe(() => CS.getTags(p.primary), []);
         const meta = [a ? `上次 第 ${a.last} 楼` : '没记到出场', `${p.tokens || 0} token`, p.empty?.length ? `${p.empty.length} 列空` : ''].filter(Boolean);
