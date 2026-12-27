@@ -97,6 +97,11 @@ export function nodePath(node) {
  * - 都没有 → 新根
  */
 function insertPath(root, segments, current) {
+    // 「星芒城林家别墅」：已经有「星芒城」时归到它里面，不另起一个根
+    if (!root.children.has(segments[0])) {
+        const city = [...root.children.keys()].filter(n => /[国省市县区镇村城州岛]$/.test(n) && n.length > 1 && segments[0].startsWith(n)).sort((a, b) => b.length - a.length)[0];
+        if (city) segments = [city, segments[0].slice(city.length), ...segments.slice(1)];
+    }
     let start = root;
     if (!root.children.has(segments[0]) && current) {
         for (let n = current; n && n.parent; n = n.parent) {
