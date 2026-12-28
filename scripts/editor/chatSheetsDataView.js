@@ -982,12 +982,25 @@ async function initTableView(mesId) {
     return initializedTableView;
 }
 
+let pendingRefresh = null
 export async function refreshContextView(mesId = -1) {
-    if (BASE.contextViewRefreshing) return
+    // 正在刷新时又来一次：记下来，这次画完再画一遍。直接丢掉的话，连续重建几十层时最后一层常常没画，
+    // 表格页停在旧的样子，要切换一次角色卡才正常
+    if (BASE.contextViewRefreshing) { pendingRefresh = { mesId }; return }
     BASE.contextViewRefreshing = true
-    await renderSheetsDOM(mesId);
-    console.log("刷新表格视图")
-    BASE.contextViewRefreshing = false
+    try {
+        await renderSheetsDOM(mesId);
+        while (pendingRefresh) {
+            const next = pendingRefresh
+            pendingRefresh = null
+            await renderSheetsDOM(next.mesId);
+        }
+        console.log("刷新表格视图")
+    } finally {
+        // 画的时候出错也要放开，不然之后再也不刷新
+        pendingRefresh = null
+        BASE.contextViewRefreshing = false
+    }
 }
 
 export async function getChatSheetsView(mesId = -1) {
