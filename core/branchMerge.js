@@ -342,6 +342,32 @@ export function clearMergedTables() {
     return n;
 }
 
+/**
+ * 外部模块（小说导入改写的「接续导入」）用：按方案 A 的默认勾选重放一次，直接确认，不弹窗。
+ * 出错时放回原线快照，标记留着，用户之后还能点「处理剧情接回」手动处理。
+ * @returns {{ stats: Object, skipped: Object[], remapped: Object[], patches: Object[] }}
+ */
+export function autoReplayMerge(engine) {
+    const marker = mergeMarker();
+    if (!marker) throw new Error('这个聊天不是剧情接回生成的');
+    if (marker.status !== 'pending') throw new Error(`这次接回已经按方案 ${marker.mode} 处理过了`);
+    const before = JSON.parse(JSON.stringify(marker));
+    const result = replayMerge(engine);
+    finishMerge('A', result.stats);
+    return {
+        // 存盘失败时调 undo：接回楼层放回原线快照、标记恢复成处理前（还是 pending），可以再试
+        undo: () => {
+            restoreOriginals(result.originals);
+            const meta = USER.getContext().chatMetadata;
+            if (meta) meta[MERGE_KEY] = before;
+        },
+        stats: result.stats,
+        skipped: result.items.filter(item => item.kind === 'skip' || item.kind === 'info'),
+        remapped: result.items.filter(item => item.kind === 'remap'),
+        patches: result.items.filter(item => item.kind === 'patch'),
+    };
+}
+
 /** 处理完：记下用的方案，去掉不再需要的数据 */
 export function finishMerge(mode, stats = null) {
     const meta = USER.getContext().chatMetadata;

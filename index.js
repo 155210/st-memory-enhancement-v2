@@ -33,13 +33,13 @@ import {SheetBase} from "./core/table/base.js";
 import { Cell } from "./core/table/cell.js";
 import { initExternalDataAdapter } from './external-data-adapter.js';
 import { prepareMergedChat, shiftDatesByDays } from './core/branchMergePrepare.js';
-import { clearMergedTables, finishMerge, mergeMarker, pendingMerge, replayMerge, restoreOriginals } from './core/branchMerge.js';
+import { autoReplayMerge, clearMergedTables, finishMerge, mergeMarker, pendingMerge, replayMerge, restoreOriginals } from './core/branchMerge.js';
 import { findActiveOriginal, importOriginalSettingsOnce, offerChatImport, importChatFromOriginal } from './core/v2coexist.js';
 
 
 console.log("______________________记忆插件：开始加载______________________")
 
-const VERSION = '2.2.46-v2.50'
+const VERSION = '2.2.46-v2.51'
 // v2 的版本检查地址（v2 单独一个仓库，和原版的更新提示互不干扰）
 const V2_MANIFEST_URL = 'https://raw.githubusercontent.com/155210/st-memory-enhancement-v2/refs/heads/master/manifest.json'
 
@@ -1029,8 +1029,9 @@ function resolveTableMacros(text) {
 async function onChatSwitched() {
     DERIVED.any.chatSheetMap = {}
     const result = await onChatChanged()
-    // 剧情接回生成的新聊天：问一次怎么处理接回楼层的表格
-    if (pendingMerge() && openBranchMergeDialog) {
+    // 剧情接回生成的新聊天：问一次怎么处理接回楼层的表格。
+    // 标了 driver 的（小说导入改写的接续导入）由那边先重建前面的楼层再调 branchMerge.autoReplay，这里不弹窗
+    if (pendingMerge() && !pendingMerge().driver && openBranchMergeDialog) {
         const chat = USER.getContext().chat
         setTimeout(() => { if (USER.getContext().chat === chat && pendingMerge()) openBranchMergeDialog() }, 800)
     }
@@ -1198,6 +1199,42 @@ jQuery(async () => {
             prepare: prepareMergedChat,
             shiftDatesByDays,
             open: () => openBranchMergeDialog?.(),
+            // 某一层的表格（启用的表，表头 + 数据行，和 ext_getAllTables 一样的格式）；读完把表格实例放回最新一层
+            tablesAt: (mesId) => {
+                const { piece } = BASE.getLastSheetsPiece(mesId, 1000, false)
+                if (!piece || !BASE.getPieceHash(piece)) return []
+                const sheets = BASE.hashSheetsToSheets(fillMissingSheets(BASE.getPieceHash(piece), piece))
+                const out = sheets.filter(sheet => sheet.enable).map(sheet => ({ name: sheet.name, data: [sheet.getHeader(), ...sheet.getContent()] }))
+                const latest = BASE.getLastSheetsPiece().piece
+                if (latest && BASE.getPieceHash(latest)) loadSheetsFilled(latest)
+                return out
+            },
+            // 不弹窗按默认确认（方案 A）；有跳过的指令时提醒一下。返回统计和跳过、改行号、补上的明细
+            autoReplay: async () => {
+                const chat = USER.getContext().chat
+                let result
+                try {
+                    result = autoReplayMerge(branchMergeEngine)
+                } catch (error) {
+                    loadSheetsFilled(BASE.getLastSheetsPiece().piece)
+                    throw error
+                }
+                try {
+                    await USER.saveChat()
+                } catch (error) {
+                    // 内存里已经标成处理完了，盘上还是待处理：放回去，免得再试时说「已经处理过」
+                    if (USER.getContext().chat === chat) result.undo()
+                    loadSheetsFilled(BASE.getLastSheetsPiece().piece)
+                    throw error
+                }
+                loadSheetsFilled(BASE.getLastSheetsPiece().piece)
+                await updateSheetsView()
+                const st = result.stats
+                const text = `剧情接回：重放 ${st.floors} 层，执行 ${st.commands} 条填表指令，补上 ${st.patched} 处`
+                if (st.skipped) EDITOR.warning(`${text}；${st.skipped} 条指令找不到对应的行，跳过了`)
+                else EDITOR.success(text)
+                return result
+            },
         },
     };
     // v2 单独挂一个名字；原版也挂 stMemoryEnhancement，已被原版占着就不抢，外部模块才能同时找到两个
