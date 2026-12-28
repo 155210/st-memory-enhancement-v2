@@ -23,6 +23,7 @@ const { BASE, DERIVED } = await import(REPO + '/core/manager.js');
 const { V2 } = await import(REPO + '/core/v2keys.js');
 const { parseTableEditTag, branchMergeEngine } = await import(REPO + '/index.js');
 const { prepareMergedChat, MERGE_KEY } = await import(REPO + '/core/branchMergePrepare.js');
+const { Cell } = await import(REPO + '/core/table/cell.js');
 const { autoReplayMerge, pendingMerge } = await import(REPO + '/core/branchMerge.js');
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -30,6 +31,7 @@ const use = (chat, meta) => { context.chat = chat; context.chatMetadata = meta; 
 const edit = (...lines) => `正文<tableEdit><!--\n${lines.join('\n')}\n--></tableEdit>`;
 const sheetsAt = (i) => BASE.hashSheetsToSheets(BASE.getPieceHash(context.chat[i]));
 const dump = (i, name) => { const s = sheetsAt(i).find(x => x.name === name); const out = []; for (let r = 1; r < s.getRowCount(); r++) out.push(s.getCellsByRowIndex(r).slice(1).map(c => c.data.value ?? '')); return out; };
+const dumpOf = (saved, i, name) => { use(clone(saved.chat), clone(saved.meta)); return dump(i, name); };
 const novel = (mes) => ({ is_user: false, mes, extra: { novel_importer: { layer: 0 } } });
 
 // ---------- 旧聊天：3 层小说 + 玩出来的 2 轮
@@ -92,4 +94,104 @@ assert.deepEqual(dump(7, '角色'), [['苏晴', '温柔'], ['王芳', '害羞'],
 assert.equal(again.stats.skipped, 0);
 console.log('✓ undo 后能再接一次');
 console.log('✓ 处理过的不再重放');
+// ---------- 小说没改过、关系表 / 物品表第一列有重复：不该报找不到行，也不能改到别的行上
+{
+  const row = (o) => `{${o.map((v, i) => `${i}:"${v}"`).join(', ')}}`;
+  const make = (firstFloor, playedFloors) => {
+    use([], {});
+    const c = context.chat;
+    c.push(novel(firstFloor));
+    const mk = (name, headers) => { const s = BASE.createChatSheet(headers.length + 1, 1); s.name = name; s.getCellsByRowIndex(0).forEach((x, i) => { if (i) x.data.value = headers[i - 1]; }); s.enable = true; s.save(c[0], true); };
+    mk('角色关系表', ['角色A', '角色B', '关系', '#关系变化']);
+    mk('重要物品表格', ['拥有人', '物品描述', '物品名', '重要原因']);
+    parseTableEditTag(c[0]);
+    for (const f of playedFloors) {
+      c.push({ is_user: true, mes: 'u' });
+      const m = { is_user: false, mes: typeof f === 'string' ? f : '两步填表，正文里没有指令' };
+      c.push(m);
+      if (typeof f === 'string') parseTableEditTag(m);
+      else { const all = sheetsAt(c.length - 3); f(all); all.forEach(s => s.save(m, true)); }
+    }
+    return { chat: clone(c), meta: clone(context.chatMetadata) };
+  };
+  const resume = (old, firstFloor) => {
+    const messages = [novel(firstFloor), ...clone(old.chat.slice(1))];
+    const metadata = clone(old.meta);
+    const p = prepareMergedChat({ metadata, messages }, { sourceMetadata: old.meta, sourceMessages: old.chat, branchPoint: 0, sourceStart: 1, mergedStart: 1, count: old.chat.length - 1 });
+    assert.equal(p.ok, true, p.notes.join('；'));
+    use(messages, metadata);
+    parseTableEditTag(context.chat[0], 0, true);
+    return autoReplayMerge(branchMergeEngine);
+  };
+  const set = (sheet, r, col, value) => sheet.findCellByPosition(r + 1, col + 1).newAction(Cell.CellAction.editCell, { value }, false);
+  const add = (sheet, values) => { sheet.findCellByPosition(sheet.getRowCount() - 1, 0).newAction(Cell.CellAction.insertDownRow, {}, false); sheet.getCellsByRowIndex(sheet.getRowCount() - 1).slice(1).forEach((x, i) => { x.data.value = values[i]; }); };
+  const base = [
+    `insertRow(0, ${row(['悠悠', '陈默', '同学', '认识'])})`, `insertRow(0, ${row(['悠悠', '苏晴', '闺蜜', ''])})`, `insertRow(0, ${row(['陈默', '苏晴', '宿敌', ''])})`,
+    `insertRow(1, ${row(['悠悠', '红色长柄', '伞', '陈默送的'])})`, `insertRow(1, ${row(['悠悠', '铜的', '钥匙', '开老宅'])})`];
+  const novelFloor = edit(...base);
+
+  // 1. AI 指令改的
+  const byAi = make(novelFloor, [edit(`updateRow(0, 0, ${row(['悠悠', '陈默', '暗恋', '吵架'])})`, 'updateRow(1, 1, {1:"生锈的"})', `insertRow(0, ${row(['悠悠', '王芳', '同事', ''])})`)]);
+  let want = [dumpOf(byAi, 2, '角色关系表'), dumpOf(byAi, 2, '重要物品表格')];
+  let r = resume(byAi, novelFloor);
+  assert.deepEqual([r.skipped, r.lost], [[], []], '小说没改过，一条都不该报');
+  assert.deepEqual([dump(2, '角色关系表'), dump(2, '重要物品表格')], want);
+
+  // 2. 两步填表（正文里没有指令），同一行改两格、加一行同一个人的
+  const byStep = make(novelFloor, [(all) => {
+    set(all[0], 1, 2, '绝交'); set(all[0], 1, 3, '大吵一架');
+    add(all[0], ['悠悠', '王芳', '同事', '新认识']);
+    add(all[1], ['悠悠', '蓝色', '发夹', '苏晴送的']);
+  }]);
+  want = [dumpOf(byStep, 2, '角色关系表'), dumpOf(byStep, 2, '重要物品表格')];
+  r = resume(byStep, novelFloor);
+  assert.deepEqual([r.skipped, r.lost], [[], []]);
+  assert.deepEqual([dump(2, '角色关系表'), dump(2, '重要物品表格')], want, '补改动时不能盖掉同一个人的另一行');
+
+  // 3. 新版小说里没有钥匙了：后面删钥匙的指令要跳过，不能删掉同一个人的伞
+  const del = make(novelFloor, [edit('deleteRow(1, 1)')]);
+  r = resume(del, edit(...base.slice(0, 4)));
+  assert.equal(r.skipped.length, 1);
+  assert.deepEqual(dump(2, '重要物品表格').map(x => x[2]), ['伞']);
+
+  // 4. 同一个人的两行很像（只差一格）：改、加、删都不能串行
+  const twins = [`insertRow(1, ${row(['悠悠', '红色', '伞', '陈默送的'])})`, `insertRow(1, ${row(['悠悠', '红色', '围巾', '陈默送的'])})`];
+  const same = (played) => {
+    const o = make(edit(...twins), played);
+    const last = o.chat.length - 1;
+    const expected = dumpOf(o, last, '重要物品表格');
+    const got = resume(o, edit(...twins));
+    assert.deepEqual([got.skipped, got.lost], [[], []]);
+    assert.deepEqual(dump(last, '重要物品表格'), expected);
+  };
+  same([edit('updateRow(1, 0, {2:"帽子"})', 'updateRow(1, 1, {3:"苏晴送的"})')]);
+  same([(all) => add(all[1], ['悠悠', '红色', '手套', '陈默送的'])]);
+  same([(all) => add(all[1], ['悠悠', '红色', '伞', '陈默送的'])]);   // 一模一样的第二把
+  same([edit('deleteRow(1, 0)'), edit('updateRow(1, 0, {1:"蓝色"})')]);
+  // 新版小说里没有围巾了：删围巾、改围巾都不能落到伞上
+  for (const cmd of ['deleteRow(1, 1)', 'updateRow(1, 1, {1:"破了"})']) {
+    r = resume(make(edit(...twins), [edit(cmd)]), edit(twins[0]));
+    assert.equal(r.skipped.length, 1, cmd);
+    assert.deepEqual(dump(2, '重要物品表格'), [['悠悠', '红色', '伞', '陈默送的']], cmd);
+  }
+  console.log('✓ 第一列重复的表：不误报、不改错行、不删错行');
+}
+
+// ---------- 连着重建很多层：表格页最后要停在最新一层
+{
+  const { refreshContextView } = await import(REPO + '/scripts/editor/chatSheetsDataView.js');
+  use([], {});
+  const c = context.chat;
+  c.push({ is_user: false, mes: '0' });
+  const s = BASE.createChatSheet(3, 1); s.name = '事件'; s.enable = true; s.save(c[0], true);
+  for (const total of [33, 34, 35, 36]) {
+    c.length = 1;
+    const edited = async (i) => { if (i) { c.push({ is_user: false, mes: String(i) }); s.save(c[i], true); } refreshContextView(); };
+    for (let i = 0; i < total; i++) await (async () => { await edited(i); })();
+    await new Promise(done => setTimeout(done, 5));
+    assert.equal(DERIVED.any.renderDeep, total - 1, `${total} 层时最后一层没画`);
+    assert.equal(BASE.contextViewRefreshing, false);
+  }
+  console.log('✓ 连续重建后表格页停在最新一层');
+}
 console.log('全部通过');

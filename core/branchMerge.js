@@ -3,8 +3,9 @@ import { BASE, USER } from './manager.js';
 import { V2 } from './v2keys.js';
 import { Cell } from './table/cell.js';
 import { completePieceHash } from './sheetRepair.js';
-import { isArchiveSheet } from './summaryManager.js';
-import { isNameKeyedSheet, parseNameCell } from './rowIdentity.js';
+import { isArchiveSheet, shouldIgnoreAiEdit } from './summaryManager.js';
+import { getHeaders, isNameKeyedSheet, parseNameCell, stripColumnMark } from './rowIdentity.js';
+import { isPairSheet } from './sendTiers.js';
 import { MERGE_KEY } from './branchMergePrepare.js';
 
 /**
@@ -59,6 +60,8 @@ function snapshotRows(hash, sheet) {
 function rowKey(sheet, values) {
     const first = clean(values[0]);
     if (!first) return '';
+    // 角色关系表：同一个「角色A」有很多行，要两个人一起才认得出是哪一行
+    if (isPairSheet(sheet)) return [values[0], values[1]].map(v => parseNameCell(v).primary.replace(/\s+/g, '').toLowerCase()).join('→');
     return isNameKeyedSheet(sheet) ? parseNameCell(first).primary.replace(/\s+/g, '').toLowerCase() : first;
 }
 
@@ -68,11 +71,41 @@ function indexesWhere(rows, test) {
     return out;
 }
 
+/** 第一列会重复的表（物品表的「拥有人」、任务表的「角色」、时空表的「日期」）：第一列相同不等于同一行 */
+const REPEATED_FIRST = /^(角色|人物|对象|日期|时间)$|拥有人|持有人|所属/;
+function firstColumnRepeats(sheet) {
+    if (isNameKeyedSheet(sheet) || isPairSheet(sheet)) return false;
+    return REPEATED_FIRST.test(stripColumnMark(getHeaders(sheet)[0] ?? ''));
+}
+
+/** 除第一列外，填了内容的格子有几成一样（0-1） */
+function similarity(a, b) {
+    let total = 0, same = 0;
+    for (let col = 1; col < Math.max(a.length, b.length); col++) {
+        const x = clean(a[col]), y = clean(b[col]);
+        if (!x && !y) continue;
+        total++;
+        if (x === y) same++;
+    }
+    return total ? same / total : 1;
+}
+
+/** 候选行里挑最像的那一行：至少一半的格子一样，而且只有一行最像；否则 -1 */
+function mostSimilar(rows, candidates, values) {
+    let best = -1, bestScore = 0, tie = false;
+    for (const i of candidates) {
+        const score = similarity(rows[i], values);
+        if (score > bestScore) { best = i; bestScore = score; tie = false; }
+        else if (score === bestScore) tie = true;
+    }
+    return bestScore >= 0.5 && !tie ? best : -1;
+}
+
 // ---------------------------------------------------------------- 差异
 
 /**
  * 两份数据行之间的变化：相同的行抵消，剩下的按第一列配对成「改格子」，配不上的是「加行」「删行」
- * @returns {{ changes: {key, col, from, to}[], added: {values, after}[], removed: {values}[] }}
+ * @returns {{ changes: {key, col, from, to, fromRow, toRow}[], added: {values, after}[], removed: {values}[] }}
  */
 export function diffRows(sheet, prev, cur) {
     const prevLeft = prev.map((values, i) => ({ values, i }));
@@ -90,14 +123,18 @@ export function diffRows(sheet, prev, cur) {
     const pk = keyCount(prevRest), ck = keyCount(curLeft);
     const changes = [], added = [], removed = [];
     const paired = new Set();
+    const repeats = firstColumnRepeats(sheet);
     for (const c of curLeft) {
         const k = rowKey(sheet, c.values);
-        if (k && pk.get(k) === 1 && ck.get(k) === 1) {
-            const p = prevRest.find(x => rowKey(sheet, x.values) === k);
+        const same = k ? prevRest.filter(x => !paired.has(x) && rowKey(sheet, x.values) === k) : [];
+        let p = null;
+        if (k && !repeats && pk.get(k) === 1 && ck.get(k) === 1) p = same[0];
+        else if (same.length) p = same[mostSimilar(same.map(x => x.values), same.map((_, i) => i), c.values)] ?? null;
+        if (p) {
             paired.add(p);
             const width = Math.max(p.values.length, c.values.length);
             for (let col = 0; col < width; col++) {
-                if ((p.values[col] ?? '') !== (c.values[col] ?? '')) changes.push({ key: k, col, from: p.values[col] ?? '', to: c.values[col] ?? '' });
+                if ((p.values[col] ?? '') !== (c.values[col] ?? '')) changes.push({ key: k, col, from: p.values[col] ?? '', to: c.values[col] ?? '', fromRow: p.values, toRow: c.values });
             }
         } else {
             added.push({ values: c.values, after: c.i > 0 ? cur[c.i - 1] : null });
@@ -107,68 +144,96 @@ export function diffRows(sheet, prev, cur) {
     return { changes, added, removed };
 }
 
-/** 在当前表里找一行：先找完全一样的，再按第一列 */
-function locateRow(sheet, rows, values) {
+/** 在当前表里找「就是这一行」：内容完全一样，或第一列（关系表按两个人）唯一对上。第一列本来就会重复的表只认完全一样的 */
+function locateExact(sheet, rows, values) {
     const same = indexesWhere(rows, r => rowText(r) === rowText(values));
-    if (same.length === 1) return same[0];
+    if (same.length) return same[0];
     const k = rowKey(sheet, values);
-    if (!k) return -1;
+    if (!k || firstColumnRepeats(sheet)) return -1;
     const byKey = indexesWhere(rows, r => rowKey(sheet, r) === k);
     return byKey.length === 1 ? byKey[0] : -1;
+}
+
+/**
+ * 要改的那一行在哪：先按 locateExact 找，找不到再在第一列相同的行里挑最像的（新版小说可能改过这行的几个格子）
+ * 只用来改格子；删行、判断加的行在不在，都不能靠「像」
+ * @param {string[][]} others 原线里的其他行：现在的表里和它们一模一样的，就是那些行，不能认成这一行
+ */
+function locateSimilar(sheet, rows, values, others = []) {
+    const exact = locateExact(sheet, rows, values);
+    if (exact >= 0) return exact;
+    const k = rowKey(sheet, values);
+    if (!k) return -1;
+    const taken = new Set(others.map(rowText));
+    return mostSimilar(rows, indexesWhere(rows, r => rowKey(sheet, r) === k && !taken.has(rowText(r))), values);
 }
 
 /**
  * 原线这层的变化里，重放没做到的部分 → 可以补的操作
  * @param {Set<string>} aiTypes 这层 AI 指令对这张表做过的操作（update/insert/delete）
  */
-function unexplained(sheet, delta, mergedNow, aiTypes) {
+function unexplained(sheet, delta, mergedNow, aiTypes, origRows) {
     const ops = [];
-    const byKey = (k) => indexesWhere(mergedNow, r => rowKey(sheet, r) === k);
+    // 重放后已经有了没有：一模一样的行可能不止一行，数量要够
+    const count = (rows, text) => rows.filter(r => rowText(r) === text).length;
+    const has = (values) => { const text = rowText(values); return count(mergedNow, text) >= Math.max(1, count(origRows, text)); };
+    // 同一行的几处改动共用一份「这行现在的样子」：补一处就跟着更新，下一处才找得到
+    const live = new Map();
+    const liveRow = (index) => live.get(index) || live.set(index, [...mergedNow[index]]).get(index);
     for (const ch of delta.changes) {
-        const hit = byKey(ch.key);
-        if (hit.length !== 1) { ops.push({ kind: 'lost', what: 'change', ...ch, defaultOn: false }); continue; }
-        if ((mergedNow[hit[0]][ch.col] ?? '') === ch.to) continue;
-        ops.push({ kind: 'set', ...ch, now: mergedNow[hit[0]][ch.col] ?? '', defaultOn: !aiTypes.has('update') && !aiTypes.has('insert') });
+        // 重放后已经有和原线一模一样的行：这处改动已经做到了
+        if (has(ch.toRow)) continue;
+        const { fromRow, toRow, ...cell } = ch;
+        const source = rowText(fromRow);
+        const others = origRows.filter(r => rowText(r) !== rowText(toRow));
+        let index = indexesWhere(mergedNow, r => rowText(r) === source)[0] ?? -1;
+        if (index < 0) index = locateSimilar(sheet, mergedNow, toRow, others);
+        if (index < 0) index = locateSimilar(sheet, mergedNow, fromRow, others);
+        if (index < 0) { ops.push({ kind: 'lost', what: 'change', ...cell, source, defaultOn: false }); continue; }
+        const now = mergedNow[index][ch.col] ?? '';
+        if (now === ch.to) continue;
+        ops.push({ kind: 'set', ...cell, source, row: liveRow(index), now, defaultOn: !aiTypes.has('update') && !aiTypes.has('insert') });
     }
     for (const add of delta.added) {
-        if (mergedNow.some(r => rowText(r) === rowText(add.values))) continue;
-        const k = rowKey(sheet, add.values);
-        const hit = k ? byKey(k) : [];
-        if (hit.length === 1) {
-            const row = mergedNow[hit[0]];
-            const cols = add.values.map((v, col) => (v && (row[col] ?? '') !== v ? col : -1)).filter(col => col >= 0);
-            if (!cols.length) continue;
-            cols.forEach(col => ops.push({ kind: 'set', key: k, col, from: row[col] ?? '', to: add.values[col], now: row[col] ?? '', defaultOn: !aiTypes.has('insert') && !aiTypes.has('update') }));
+        if (has(add.values)) continue;
+        const index = count(mergedNow, rowText(add.values)) ? -1 : locateExact(sheet, mergedNow, add.values);
+        if (index >= 0) {
+            const row = mergedNow[index];
+            const source = rowText(add.values);
+            add.values.forEach((v, col) => {
+                if (v && (row[col] ?? '') !== v) ops.push({ kind: 'set', key: rowKey(sheet, add.values), col, from: row[col] ?? '', to: v, source, row: liveRow(index), now: row[col] ?? '', defaultOn: !aiTypes.has('insert') && !aiTypes.has('update') });
+            });
         } else {
             ops.push({ kind: 'add', values: add.values, after: add.after, defaultOn: !aiTypes.has('insert') });
         }
     }
     for (const rem of delta.removed) {
-        if (locateRow(sheet, mergedNow, rem.values) === -1) continue;
+        if (locateExact(sheet, mergedNow, rem.values) === -1) continue;
         ops.push({ kind: 'remove', values: rem.values, defaultOn: !aiTypes.has('delete') });
     }
     return ops;
 }
 
 function opSignature(floor, sheet, op) {
-    return [floor, sheet.uid, op.kind, op.key ?? '', op.col ?? '', op.to ?? '', op.values ? rowText(op.values) : ''].join('|');
+    return [floor, sheet.uid, op.kind, op.key ?? '', op.col ?? '', op.to ?? '', op.source ?? '', op.values ? rowText(op.values) : ''].join('|');
 }
 
 /** 把一条补丁写到表格实例上 */
 function applyOp(sheet, op) {
     const rows = liveRows(sheet);
     if (op.kind === 'set') {
-        const hit = indexesWhere(rows, r => rowKey(sheet, r) === op.key);
-        if (hit.length !== 1) return false;
-        const cell = sheet.findCellByPosition(hit[0] + 1, op.col + 1);
+        const index = locateExact(sheet, rows, op.row);
+        if (index < 0) return false;
+        const cell = sheet.findCellByPosition(index + 1, op.col + 1);
         if (!cell) return false;
         cell.newAction(Cell.CellAction.editCell, { value: op.to }, false);
+        op.row[op.col] = op.to;
         return true;
     }
     if (op.kind === 'add') {
         // 放在原线里它前面那一行的后面，找不到就放最后
         // 原线里它是第一行：插到最前面
-        const afterIndex = op.after ? locateRow(sheet, rows, op.after) : -1;
+        const afterIndex = op.after ? locateExact(sheet, rows, op.after) : -1;
         const first = op.after === null;
         const insertAbove = first && rows.length > 0;
         // 表格坐标（第 0 行是表头）：在 anchorRow 下面插入
@@ -182,7 +247,7 @@ function applyOp(sheet, op) {
         return true;
     }
     if (op.kind === 'remove') {
-        const index = locateRow(sheet, rows, op.values);
+        const index = locateExact(sheet, rows, op.values);
         if (index < 0) return false;
         sheet.findCellByPosition(index + 1, 0)?.newAction(Cell.CellAction.deleteSelfRow, {}, false);
         return true;
@@ -256,13 +321,15 @@ export function replayMerge(engine, { decisions = new Map(), originals = null } 
             const sheet = sendable[action.action?.tableIndex];
             if (!sheet) { kept.push(action); continue; }
             const types = aiTypes.get(sheet.uid) || aiTypes.set(sheet.uid, new Set()).get(sheet.uid);
-            types.add(action.type);
+            // 程序管的大总结 / 事件历史：AI 的这类指令本来就不执行，那里的变化是程序做的，照样默认补上
+            if (!shouldIgnoreAiEdit(sheet, action.type)) types.add(action.type);
             const r = action.action.rowIndex;
             if ((action.type !== 'update' && action.type !== 'delete') || !Number.isInteger(r)) { kept.push(action); continue; }
             const orig = origPrev ? snapshotRows(origPrev, sheet)[r] : undefined;
             const now = mergedPrevRows.get(sheet.uid) || [];
             if (!orig || (now[r] && rowText(now[r]) === rowText(orig))) { kept.push(action); continue; }
-            const target = locateRow(sheet, now, orig);
+    const target = action.type === 'delete' ? locateExact(sheet, now, orig)
+                : locateSimilar(sheet, now, orig, snapshotRows(origPrev, sheet).filter((_, i) => i !== r));(sheet, now, orig);
             const label = `${action.type === 'update' ? 'updateRow' : 'deleteRow'}(${action.action.tableIndex}, ${r})`;
             if (target >= 0) {
                 if (target !== r) {
@@ -286,11 +353,11 @@ export function replayMerge(engine, { decisions = new Map(), originals = null } 
                 if (!origCur[sheet.uid]) continue;
                 const delta = diffRows(sheet, snapshotRows(origPrev, sheet), snapshotRows(origCur, sheet));
                 if (!delta.changes.length && !delta.added.length && !delta.removed.length) continue;
-                const ops = unexplained(sheet, delta, liveRows(sheet), aiTypes.get(sheet.uid) || new Set());
+                const ops = unexplained(sheet, delta, liveRows(sheet), aiTypes.get(sheet.uid) || new Set(), snapshotRows(origCur, sheet));
                 for (const op of ops) {
                     const sig = opSignature(i, sheet, op);
                     if (op.kind === 'lost') {
-                        items.push({ floor: i, sheet: sheet.name, kind: 'info', text: `原线把「${op.key}」第 ${op.col} 列改成了「${op.to}」，现在的表里没有这一行` });
+                        items.push({ floor: i, sheet: sheet.name, kind: 'info', text: `原线把「${op.key}」第 ${op.col} 列改成了「${op.to}」，现在的表里认不出是哪一行，没有补` });
                         continue;
                     }
                     const on = decisions.has(sig) ? decisions.get(sig) : op.defaultOn;
@@ -345,7 +412,7 @@ export function clearMergedTables() {
 /**
  * 外部模块（小说导入改写的「接续导入」）用：按方案 A 的默认勾选重放一次，直接确认，不弹窗。
  * 出错时放回原线快照，标记留着，用户之后还能点「处理剧情接回」手动处理。
- * @returns {{ stats: Object, skipped: Object[], remapped: Object[], patches: Object[] }}
+ * @returns {{ stats: Object, skipped: Object[], lost: Object[], remapped: Object[], patches: Object[] }}
  */
 export function autoReplayMerge(engine) {
     const marker = mergeMarker();
@@ -362,7 +429,9 @@ export function autoReplayMerge(engine) {
             if (meta) meta[MERGE_KEY] = before;
         },
         stats: result.stats,
-        skipped: result.items.filter(item => item.kind === 'skip' || item.kind === 'info'),
+        skipped: result.items.filter(item => item.kind === 'skip'),
+        // 指令没跳过，只是原线这处变化在现在的表里认不出对应哪一行
+        lost: result.items.filter(item => item.kind === 'info'),
         remapped: result.items.filter(item => item.kind === 'remap'),
         patches: result.items.filter(item => item.kind === 'patch'),
     };
