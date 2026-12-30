@@ -63,10 +63,12 @@ const histories = `
     font-family: 'SF Mono', Monaco, Menlo, Consolas, 'Courier New', monospace;
     font-size: 12px;
     color: #999;
-    min-width: 45px;
-    max-width: 45px;
+    min-width: 56px;
+    max-width: 56px;
 }
 .history-cell-timestamp {
+    color: var(--SmartThemeQuoteColor, #9ab);
+    white-space: nowrap;
 }
 </style>
 
@@ -140,6 +142,30 @@ async function reloadCellHistory(cell, historyCell, container) {
     }
 }
 
+/**
+ * 找出这张表每个单元格版本最早出现在哪一层。
+ * 每层 AI 回复都存着一份表格快照（记的是单元格版本编号），
+ * 某个版本第一次出现在哪层快照里，就是在那一层改的。
+ * 返回 Map<版本uid, 楼层号>，楼层号就是酒馆消息左上角的 #号。
+ */
+function findCellVersionFloors(sheetUid) {
+    const floors = new Map();
+    const chat = USER.getContext()?.chat || [];
+    for (let i = 0; i < chat.length; i++) {
+        const piece = chat[i];
+        if (!piece || piece.is_user) continue;
+        const hashSheet = BASE.getPieceHash(piece)?.[sheetUid];
+        if (!Array.isArray(hashSheet)) continue;
+        for (const row of hashSheet) {
+            if (!Array.isArray(row)) continue;
+            for (const uid of row) {
+                if (uid && !floors.has(uid)) floors.set(uid, i);
+            }
+        }
+    }
+    return floors;
+}
+
 function updateCellHistoryData(container, cell) {
     const { piece, deep } = BASE.getLastSheetsPiece();
     const sheetsData = BASE.sheetsData.context;
@@ -171,18 +197,25 @@ function updateCellHistoryData(container, cell) {
     const historyContainer = $('<div class="history-sheet-container active"></div>');
     const cellListContainer = $('<div class="history-cell-list"></div>');
 
+    const versionFloors = findCellVersionFloors(cell.parent.uid);
+    // 只显示有值的历史记录，编号按显示出来的条数算（旧的在上面，最新的在最下面）
+    const shownHistory = selfHistory.filter(c => c.data && c.data.value);
+
     // 遍历历史记录
-    selfHistory.forEach((historyCell, index) => {
-        // 只显示有值的历史记录
-        if (!historyCell.data || !historyCell.data.value) return;
+    shownHistory.forEach((historyCell, index) => {
 
         // 创建历史条目
         const historyItem = $('<div class="history-cell-item"></div>');
-        const valueElement = $(`<div class="history-cell-value">${historyCell.data.value}</div>`);
+        const valueElement = $(`<div class="history-cell-value">${escapeText(historyCell.data.value)}</div>`);
         const actionElement = $(`<div class="history-cell-action"></div>`);
-        const timestampElement = $(`<div class="history-cell-timestamp">${historyCell.uid.slice(-4)}</div>`);
-        const indexElement = $(`<div class="history-cell-index">${selfHistory.length - index}/${selfHistory.length}</div>`);
-        const reloadElement = $(`<div class="history-cell-reload"><i class="menu_button menu_button_icon fa-solid fa-rotate-right"></i></div>`);
+        const floor = versionFloors.get(historyCell.uid);
+        const floorText = floor === undefined ? '已不在' : `第${floor}层`;
+        const floorTitle = floor === undefined
+            ? '这个版本已经不在任何一层的表格里了（那层被删除、重新生成或回退过）'
+            : `在第 ${floor} 层（消息 #${floor}）改成了这个内容`;
+        const timestampElement = $(`<div class="history-cell-timestamp" title="${floorTitle}">${floorText}</div>`);
+        const indexElement = $(`<div class="history-cell-index" title="第 ${index + 1} 次修改，共 ${shownHistory.length} 次">${index + 1}/${shownHistory.length}</div>`);
+        const reloadElement = $(`<div class="history-cell-reload" title="把这个格子改回这个内容"><i class="menu_button menu_button_icon fa-solid fa-rotate-right"></i></div>`);
 
         historyItem.append(valueElement);
         historyItem.append(actionElement);
